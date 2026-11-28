@@ -128,10 +128,26 @@ export function apply(ctx) {
         to: req(str('Name of the staff member, exactly as in the roster.')),
         question: req(str('One plain question or request, for example "Is CAL-07 still used for final inspection on bench 2?" or "Please photograph the red-tag bin."')),
         why: req(str('One sentence the person will see, explaining what this is for.')),
+        why_them: req(str('Which part of this person\'s profile makes them the right one to ask, for example "decides scrap or rework on rejected parts".')),
+        confident: { type: 'boolean', description: 'False if no profile clearly fits and this is a best guess.' },
         clause: req(str('Clause id the answer would support.')),
       },
       output: text,
       execute: forward('ask_employee'),
+    }),
+
+    defineTool({
+      name: 'stasis_note_about_person',
+      description:
+        'Suggest one fact about what a staff member does or knows, learned from a submission, so future questions reach the right person. It is a suggestion only: a person accepts or rejects it. The quote must be copied verbatim from the source.',
+      parameters: {
+        person: req(str('Name of the staff member, exactly as in the roster.')),
+        note: req(str('One short fact, for example "Decides scrap or rework for red-bin parts."')),
+        source: req(str('Submission id the fact comes from.')),
+        quote: req(str('The words in that submission that show it, copied verbatim.')),
+      },
+      output: text,
+      execute: forward('note_about_person'),
     }),
 
     defineTool({

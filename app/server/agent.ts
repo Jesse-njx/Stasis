@@ -17,7 +17,7 @@ import { z } from "zod";
 import { CLAUSES, CLAUSE_IDS, clauseById } from "./clauses.ts";
 import * as domain from "./domain.ts";
 import { assessOffline, draftOffline, ingestOffline } from "./offline.ts";
-import { audit, DATA_DIR, db, nextId, ROOT, save } from "./store.ts";
+import { audit, DATA_DIR, db, inTenant, nextId, ROOT, save, tenantId, tenantIds } from "./store.ts";
 import type { Artifact, Assessment, Item, Job } from "./store.ts";
 import { rebuildVault } from "./vault.ts";
 
@@ -26,7 +26,7 @@ export const policy = JSON.parse(fs.readFileSync(path.join(ROOT, "dsh/policy.jso
   summary: string;
   allowedTools: string[];
   jobs: Record<Job["type"], string[]>;
-  limits: { callsPerJob: number; requestsPerJob: number; decisionsPerJob: number; openRequestsPerPerson: number };
+  limits: { callsPerJob: number; requestsPerJob: number; decisionsPerJob: number; openRequestsPerPerson: number; profileNotesPerJob: number };
   removedCapabilities: string[];
   neverAvailable: string[];
 };
@@ -38,6 +38,7 @@ export const agent = {
   error: null as string | null,
   registry: null as { registered: string[]; unexpected: string[]; at: string } | null,
   current: null as string | null,
+  currentTenant: null as string | null, // whose job is running; never shown to another tenant
 };
 
 const token = crypto.randomBytes(24).toString("hex");
@@ -67,7 +68,22 @@ Rules that are never broken:
 Clause catalog (a paraphrase; cite these ids only):
 ${CATALOG}`;
 
-const rosterText = () => db.people.map((p) => `${p.name} (${p.role})`).join(", ");
+const activePeople = () => db.people.filter((p) => p.active);
+const rosterText = () => activePeople().map((p) => `${p.name} (${p.role})`).join(", ");
+// What the agent sees of each person: the profile people wrote, notes people accepted, and facts the host computes.
+function rosterProfiles() {
+  return activePeople().map((p) => ({
+    name: p.name,
+    role: p.role,
+    does: p.does || "not described yet",
+    best_source_for: p.knows,
+    how_to_reach: p.reach || "unknown",
+    accepted_notes: db.notes.filter((n) => n.person === p.id && n.status === "accepted").map((n) => n.note),
+    submitted: db.items.filter((i) => i.by === p.name).map((i) => i.id),
+    named_in: db.items.filter((i) => i.artifact?.people.some((x) => x.toLowerCase().includes(p.name.split(" ")[0].toLowerCase()))).map((i) => i.id),
+    open_requests: db.requests.filter((r) => r.status === "open" && r.to === p.name).length,
+  }));
+}
 
 function intakePrompt(items: Item[], texts: Map<string, string>) {
   const parts = items.map((it) => {
@@ -96,9 +112,15 @@ Judge every clause in the catalog and write the work that remains.
    - A clause that requires a decision by top management cannot be "covered" without an approved document.
    - Tasks must be things someone on the floor could do today: photograph this, forward that, record a voice note about X.
 2. Call stasis_propose_decision for judgment calls only a person with authority can make (at most ${policy.limits.decisionsPerJob}). Do not repeat a decision already made. The host raises overdue-gauge decisions itself; do not duplicate those.
-3. Call stasis_ask_employee for the few questions whose answers would close the most important gaps (at most ${policy.limits.requestsPerJob}). Pick the person most likely to know. Do not repeat an open request.
+3. Call stasis_ask_employee for the few questions whose answers would close the most important gaps (at most ${policy.limits.requestsPerJob}).
+   - Choose the recipient from the staff profiles below: match the question to what the person does and what they are the best source for, then to what they submitted or are named in. A job title alone is not a reason.
+   - Say in why_them which part of their profile made you pick them. If no profile fits, ask the person whose profile says they assign or approve the work, and set confident to false.
+   - Phrase the request for how that person can be reached: someone on the floor with a phone can send a photo or one sentence; someone at a desk can forward a document.
+   - Do not repeat an open request, and never send a declined question back to the person who declined it.
+4. If the material shows something about what a person does or knows that their profile does not say, call stasis_note_about_person (at most ${policy.limits.profileNotesPerJob}). It is only a suggestion; a person decides whether it joins the profile.
 
-Staff roster: ${rosterText()}
+Staff profiles:
+${JSON.stringify(rosterProfiles(), null, 1)}
 
 Artifacts filed so far:
 ${JSON.stringify(artifacts, null, 1)}
@@ -111,7 +133,9 @@ ${JSON.stringify(db.documents.filter((d) => d.status === "approved").map((d) => 
 
 Clauses declared not applicable by management (skip them): ${JSON.stringify(db.na)}
 Decisions already made: ${JSON.stringify(decided)}
-Requests already open: ${JSON.stringify(open)}`;
+Requests already open: ${JSON.stringify(open)}
+Requests a person declined as not theirs to answer: ${JSON.stringify(db.requests.filter((r) => r.status === "dismissed").map((r) => ({ declined_by: r.to, clause: r.clause, question: r.question, note: r.dismissNote ?? "" })))}
+Profile notes already suggested (do not repeat): ${JSON.stringify(db.notes.map((n) => ({ person: db.people.find((p) => p.id === n.person)?.name, note: n.note, status: n.status })))}`;
 }
 
 function draftPrompt(clauseId: string) {
@@ -213,15 +237,19 @@ type Running = {
   proposals: domain.Proposal[];
   texts: Map<string, string>;
   requests: number;
+  notes: number;
   drafted: boolean;
 };
 let running: Running | null = null;
 let pumping = false;
+// Jobs from every tenant wait in one line. A job carries its tenant; the agent never names one.
+const queue: { tenant: string; id: string }[] = [];
 
 export function enqueue(type: Job["type"], opts: { items?: string[]; clause?: string } = {}) {
   if (type === "assess" && db.jobs.some((j) => j.type === "assess" && j.status === "queued")) return;
   db.jobs.push({ id: nextId("job"), type, items: opts.items ?? [], clause: opts.clause, status: "queued", createdAt: new Date().toISOString(), calls: 0, refused: 0 });
-  if (db.jobs.length > 200) db.jobs.splice(0, db.jobs.length - 200);
+  queue.push({ tenant: tenantId(), id: db.jobs.at(-1)!.id });
+  if (db.jobs.length > 200) db.jobs.splice(0, db.jobs.filter((j) => j.status === "done" || j.status === "error").length > 150 ? 50 : 0);
   save();
   void pump();
 }
@@ -248,27 +276,32 @@ async function pump() {
   if (pumping) return;
   pumping = true;
   try {
-    for (;;) {
-      const job = db.jobs.find((j) => j.status === "queued");
-      if (!job) break;
-      job.status = "running";
-      job.startedAt = new Date().toISOString();
-      agent.current = job.id;
-      save();
-      try {
-        await (aiEnabled ? runWithAgent(job) : runOffline(job));
-        job.status = "done";
-      } catch (err) {
-        job.status = "error";
-        job.error = err instanceof Error ? err.message : String(err);
-        if (job.type === "assess") db.assessError = job.error;
-        for (const it of db.items.filter((i) => job.items.includes(i.id) && i.status === "processing")) Object.assign(it, { status: "error", error: job.error });
-      }
-      job.endedAt = new Date().toISOString();
-      agent.current = null;
-      running = null;
-      audit("job", `${job.type} ${job.status}${job.error ? `: ${job.error}` : ""} (${job.calls} calls, ${job.refused} refused)`, { job: job.id });
-      rebuildVault();
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { tenant, id } = next;
+      // Everything a job touches resolves inside its own tenant, including the agent's tool calls.
+      await inTenant(tenant, async () => {
+        const job = db.jobs.find((j) => j.id === id && j.status === "queued");
+        if (!job) return; // the tenant was reset while the job waited
+        job.status = "running";
+        job.startedAt = new Date().toISOString();
+        agent.current = job.id;
+        agent.currentTenant = tenant;
+        save();
+        try {
+          await (aiEnabled ? runWithAgent(job) : runOffline(job));
+          job.status = "done";
+        } catch (err) {
+          job.status = "error";
+          job.error = err instanceof Error ? err.message : String(err);
+          if (job.type === "assess") db.assessError = job.error;
+          for (const it of db.items.filter((i) => job.items.includes(i.id) && i.status === "processing")) Object.assign(it, { status: "error", error: job.error });
+        }
+        job.endedAt = new Date().toISOString();
+        agent.current = agent.currentTenant = null;
+        running = null;
+        audit("job", `${job.type} ${job.status}${job.error ? `: ${job.error}` : ""} (${job.calls} calls, ${job.refused} refused)`, { job: job.id });
+        rebuildVault();
+      });
     }
   } finally {
     pumping = false;
@@ -278,7 +311,7 @@ async function pump() {
 async function runWithAgent(job: Job) {
   const h = await ensureHarness();
   const items = db.items.filter((i) => job.items.includes(i.id));
-  running = { job, proposed: new Map(), proposals: [], texts: new Map(), requests: 0, drafted: false };
+  running = { job, proposed: new Map(), proposals: [], texts: new Map(), requests: 0, notes: 0, drafted: false };
   let prompt: string | { type: string; [k: string]: unknown }[];
 
   if (job.type === "intake") {
@@ -314,7 +347,7 @@ async function runWithAgent(job: Job) {
       throw err;
     })
     .finally(() => clearTimeout(timer));
-  if (env.STASIS_DEBUG) fs.writeFileSync(path.join(DATA_DIR, `debug-${job.id}.json`), JSON.stringify(result, null, 1));
+  if (env.STASIS_DEBUG) fs.writeFileSync(path.join(DATA_DIR, `debug-${tenantId()}-${job.id}.json`), JSON.stringify(result, null, 1));
   if (result.finishReason === "max-tokens") throw new Error("The model ran out of output budget before finishing. Lower STASIS_REASONING or submit less at once.");
   if (result.finishReason === "error") throw new Error(`The agent run failed: ${(result.finalResponse || "no detail").slice(0, 400)}`);
   job.note = result.finalResponse?.slice(0, 300);
@@ -403,7 +436,8 @@ const schemas = {
       .min(1),
   }),
   propose_decision: z.object({ title: Short(240), body: Short(1500), clause: Clause, sources: z.array(z.string()).max(40), proposes_not_applicable: z.boolean().default(false) }),
-  ask_employee: z.object({ to: Short(80), question: Short(500), why: Short(400), clause: Clause }),
+  ask_employee: z.object({ to: Short(80), question: Short(500), why: Short(400), why_them: Short(400), confident: z.boolean().default(true), clause: Clause }),
+  note_about_person: z.object({ person: Short(80), note: Short(300), source: Short(20), quote: Short(600) }),
   save_draft: z.object({ clause: Clause, title: Short(200), body: Short(12000) }),
 };
 type ToolName = keyof typeof schemas;
@@ -476,15 +510,28 @@ const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Runnin
   },
 
   ask_employee(a, run) {
-    const person = db.people.find((p) => p.name.toLowerCase() === a.to.toLowerCase()) ?? refuse(`"${a.to}" is not on the staff roster. Roster: ${rosterText()}.`);
+    const person = activePeople().find((p) => p.name.toLowerCase() === a.to.toLowerCase()) ?? refuse(`"${a.to}" is not on the staff roster. Roster: ${rosterText()}.`);
+    if (db.requests.some((r) => r.status === "dismissed" && r.to === person.name && r.clause === a.clause)) refuse(`${person.name} already declined a request about clause ${a.clause}. Choose someone else from the profiles.`);
     if (run.requests >= policy.limits.requestsPerJob) refuse(`Limit reached: at most ${policy.limits.requestsPerJob} requests per assessment.`);
     const open = db.requests.filter((r) => r.status === "open" && r.to === person.name);
     if (open.some((r) => r.clause === a.clause)) refuse(`${person.name} already has an open request about clause ${a.clause}.`);
     if (open.length >= policy.limits.openRequestsPerPerson) refuse(`${person.name} already has ${open.length} open requests. Ask someone else or wait.`);
     run.requests++;
     const id = nextId("request");
-    db.requests.push({ id, to: person.name, question: a.question, why: a.why, clause: a.clause, status: "open", createdAt: new Date().toISOString(), answerItems: [] });
+    db.requests.push({ id, to: person.name, question: a.question, why: a.why, whyThem: `${a.confident ? "" : "Best guess: "}${a.why_them}`, clause: a.clause, status: "open", createdAt: new Date().toISOString(), answerItems: [] });
     return `Request ${id} sent to ${person.name}. Their answer will arrive as a new submission.`;
+  },
+
+  note_about_person(a, run) {
+    const person = activePeople().find((p) => p.name.toLowerCase() === a.person.toLowerCase()) ?? refuse(`"${a.person}" is not on the staff roster. Roster: ${rosterText()}.`);
+    if (run.notes >= policy.limits.profileNotesPerJob) refuse(`Limit reached: at most ${policy.limits.profileNotesPerJob} profile notes per assessment.`);
+    const it = db.items.find((i) => i.id === a.source) ?? refuse(`Unknown submission id: ${a.source}.`);
+    if (domain.itemKind(it) === "text" && !domain.quoteFound(domain.readText(it), a.quote)) refuse(`The quote was not found verbatim in ${it.id}. Copy it exactly or drop the note.`);
+    if (db.notes.some((n) => n.person === person.id && domain.slug(n.note) === domain.slug(a.note))) refuse("This note has already been suggested.");
+    run.notes++;
+    const id = nextId("note");
+    db.notes.push({ id, person: person.id, note: a.note, source: it.id, quote: a.quote, status: "suggested", createdAt: new Date().toISOString() });
+    return `Note ${id} suggested for ${person.name}'s profile. A person will accept or reject it.`;
   },
 
   save_draft(a, run) {
@@ -509,12 +556,19 @@ export function agentRouter() {
     next();
   });
 
+  // Calls from the harness carry no tenant. The host binds them to the tenant of the job it started.
+  const scoped = (fn: express.RequestHandler): express.RequestHandler => (req, res, next) => {
+    const t = agent.currentTenant;
+    if (!t) return void res.status(403).json({ error: "No job is running. Tools only work inside a job started by the host." });
+    inTenant(t, () => fn(req, res, next));
+  };
+
   r.post("/registry", (req, res) => {
     const registered = Array.isArray(req.body?.registered) ? req.body.registered.map(String) : [];
     const unexpected = registered.filter((t: string) => !policy.allowedTools.includes(t));
     const changed = JSON.stringify(agent.registry?.registered) !== JSON.stringify(registered);
     agent.registry = { registered, unexpected, at: new Date().toISOString() };
-    if (changed) audit("registry", unexpected.length ? `LOCKED: unexpected tools mounted: ${unexpected.join(", ")}` : `Harness tool registry verified: ${registered.join(", ")}`);
+    if (changed && agent.currentTenant) inTenant(agent.currentTenant, () => audit("registry", unexpected.length ? `LOCKED: unexpected tools mounted: ${unexpected.join(", ")}` : `Harness tool registry verified: ${registered.join(", ")}`));
     if (unexpected.length) {
       agent.status = "locked";
       agent.error = `Unexpected tools are mounted in the harness: ${unexpected.join(", ")}.`;
@@ -522,13 +576,13 @@ export function agentRouter() {
     res.json({ message: "ok" });
   });
 
-  r.post("/audit", (req, res) => {
+  r.post("/audit", scoped((req, res) => {
     audit("denied", String(req.body?.detail ?? "").slice(0, 300), { job: agent.current, tool: String(req.body?.tool ?? "").slice(0, 80) });
     if (running) running.job.refused++;
     res.json({ message: "ok" });
-  });
+  }));
 
-  r.post("/:tool", (req, res) => {
+  r.post("/:tool", scoped((req, res) => {
     const tool = req.params.tool as ToolName;
     const name = `stasis_${tool}`;
     const deny = (status: number, msg: string) => {
@@ -554,12 +608,12 @@ export function agentRouter() {
       if (err instanceof Refusal) return deny(422, err.message);
       deny(500, err instanceof Error ? err.message : String(err));
     }
-  });
+  }));
   return r;
 }
 
 export function init(listenPort: number) {
   port = listenPort;
-  queueSubmissions();
+  for (const t of tenantIds()) inTenant(t, queueSubmissions);
   void pump();
 }

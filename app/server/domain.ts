@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CLAUSES, clauseById } from "./clauses.ts";
-import { audit, db, nextId, save, UPLOAD_DIR } from "./store.ts";
+import { audit, db, nextId, save, uploadDir } from "./store.ts";
 import type { Assessment, Decision, Evidence, Gauge, Item } from "./store.ts";
 
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -11,7 +11,7 @@ export const today = () => new Date().toISOString().slice(0, 10);
 export const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 export const MAX_TEXT_CHARS = 200_000;
 
-export const itemPath = (it: Item) => path.join(UPLOAD_DIR, it.stored);
+export const itemPath = (it: Item) => path.join(uploadDir(), it.stored);
 export const itemKind = (it: Pick<Item, "filename">): "image" | "pdf" | "text" => {
   const ext = path.extname(it.filename).toLowerCase();
   return IMAGE_TYPES[ext] ? "image" : ext === ".pdf" ? "pdf" : "text";

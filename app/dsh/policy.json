@@ -7,18 +7,31 @@
     "stasis_set_assessments",
     "stasis_propose_decision",
     "stasis_ask_employee",
-    "stasis_save_draft"
+    "stasis_save_draft",
+    "stasis_note_about_person"
   ],
   "jobs": {
-    "intake": ["stasis_record_artifact"],
-    "assess": ["stasis_get_submission", "stasis_set_assessments", "stasis_propose_decision", "stasis_ask_employee"],
-    "draft": ["stasis_get_submission", "stasis_save_draft"]
+    "intake": [
+      "stasis_record_artifact"
+    ],
+    "assess": [
+      "stasis_get_submission",
+      "stasis_set_assessments",
+      "stasis_propose_decision",
+      "stasis_ask_employee",
+      "stasis_note_about_person"
+    ],
+    "draft": [
+      "stasis_get_submission",
+      "stasis_save_draft"
+    ]
   },
   "limits": {
     "callsPerJob": 60,
     "requestsPerJob": 6,
     "decisionsPerJob": 8,
-    "openRequestsPerPerson": 3
+    "openRequestsPerPerson": 3,
+    "profileNotesPerJob": 6
   },
   "removedCapabilities": [
     "shell (bash, PowerShell, terminals, background jobs, subprocesses)",
@@ -31,6 +44,8 @@
     "marking a document as controlled",
     "declaring a clause not applicable",
     "deleting or editing a submission",
-    "messaging anyone outside the staff roster"
+    "messaging anyone outside the staff roster",
+    "editing a staff profile (it can only suggest a note for a person to accept)",
+    "seeing or naming another client's data; every job is bound to one client by the host"
   ]
 }

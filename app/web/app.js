@@ -5,18 +5,20 @@ export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const LABEL = { covered: "Covered", partial: "Partial", gap: "Gap", na: "N/A", none: "" };
 
-export const ui = { state: null, openClause: null, vaultPath: null, vaultTree: null, vaultText: null, dirs: new Map() };
+export const ui = { state: null, openClause: null, vaultPath: null, vaultTree: null, vaultText: null, dirs: new Map(), tenant: null, tenants: [], editPerson: null };
 let lastJson = "";
 
 export const actor = () => $("who").value;
 export const actorName = () => actor().replace(/\s*\(.*\)$/, "");
+// Every data URL is scoped to the selected client.
+export const url = (path) => path.replace(/^\/api(?!\/tenants)/, `/api/t/${encodeURIComponent(ui.tenant)}`);
 export const src = (id) => {
   const it = ui.state.items.find((i) => i.id === id);
-  return `<a href="/api/items/${esc(id)}/raw" target="_blank" rel="noopener" title="${esc(it?.filename ?? "")}">${esc(id)}</a>`;
+  return `<a href="${esc(url(`/api/items/${id}/raw`))}" target="_blank" rel="noopener" title="${esc(it?.filename ?? "")}">${esc(id)}</a>`;
 };
 
 export async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+  const res = await fetch(url(path), opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
@@ -36,7 +38,7 @@ const route = () => (location.hash.replace(/^#\/?/, "") || "map").split("/")[0];
 
 export async function refresh(force) {
   try {
-    const text = await (await fetch("/api/state")).text();
+    const text = await (await fetch(url("/api/state"))).text();
     if (!force && text === lastJson) return;
     lastJson = text;
     ui.state = JSON.parse(text);
@@ -50,16 +52,17 @@ export async function refresh(force) {
 async function loadVault() {
   ui.vaultTree = (await api("/api/vault")).tree;
   if (ui.vaultPath) {
-    const res = await fetch(`/api/vault/file?path=${encodeURIComponent(ui.vaultPath)}`);
+    const res = await fetch(url(`/api/vault/file?path=${encodeURIComponent(ui.vaultPath)}`));
     ui.vaultText = res.ok ? ((res.headers.get("content-type") || "").startsWith("text/") ? await res.text() : null) : "This file no longer exists.";
   }
 }
 
 function render() {
   const s = ui.state;
+  document.title = `Stasis · ${s.tenant.name}`;
   // Acting-as selector, kept stable across refreshes.
   const who = $("who");
-  const want = s.people.map((p) => `${p.name} (${p.role})`);
+  const want = s.people.filter((p) => p.active).map((p) => `${p.name} (${p.role})`);
   if ([...who.options].map((o) => o.value).join("|") !== want.join("|")) {
     const keep = who.value;
     who.innerHTML = want.map((w) => `<option>${esc(w)}</option>`).join("");
@@ -70,7 +73,7 @@ function render() {
   const a = s.agent;
   const working = s.busy.jobs.length;
   m.className = `mode ${a.status === "locked" || a.status === "error" ? "bad" : a.mode === "dsh" ? "ai" : "offline"}`;
-  m.textContent = a.mode === "offline" ? "Offline · keyword heuristics" : a.status === "locked" ? "Agent locked" : `${a.model} in dsh${working ? ` · ${working} job${working > 1 ? "s" : ""}` : ""}`;
+  m.textContent = a.mode === "offline" ? "Offline · keyword heuristics" : a.status === "locked" ? "Agent locked" : `${a.model} in dsh${working ? ` · ${working} job${working > 1 ? "s" : ""}` : a.busyElsewhere ? " · busy" : ""}`;
   m.classList.toggle("pulse", working > 0);
 
   const mine = s.requests.filter((r) => r.status === "open" && r.to === actorName()).length;
@@ -79,6 +82,7 @@ function render() {
     ["map", "Readiness", ""],
     ["inbox", "Inbox", mine],
     ["decisions", "Decisions", pending],
+    ["people", "People", s.notes.filter((n) => n.status === "suggested").length],
     ["vault", "Vault", ""],
     ["agent", "Agent", a.status === "locked" ? "!" : ""],
   ];
@@ -140,7 +144,29 @@ document.addEventListener("click", async (ev) => {
       if (!el.value.trim()) return toast("Type a sentence, or attach a file instead.");
       await upload([], d.id, el.value);
       el.value = "";
-    } else if (d.act === "dismiss") await post(`/api/requests/${d.id}/dismiss`, { by: actor() });
+    } else if (d.act === "dismiss") {
+      const note = prompt("Optional: who would know instead, or why can't this be answered?", "");
+      if (note === null) return;
+      await post(`/api/requests/${d.id}/dismiss`, { by: actor(), note });
+      toast("Declined. The next check will look for someone else to ask.");
+    } else if (d.act === "person-edit") ui.editPerson = d.id;
+    else if (d.act === "person-cancel") ui.editPerson = null;
+    else if (d.act === "person-save") {
+      const f = (k) => document.querySelector(`[data-keep="p-${CSS.escape(d.id)}-${k}"]`).value;
+      const body = { name: f("name"), role: f("role"), does: f("does"), knows: f("knows"), reach: f("reach"), active: d.active !== "false", by: actor() };
+      await post(d.id === "new" ? "/api/people" : `/api/people/${d.id}`, body);
+      ui.editPerson = null;
+      toast(d.active === "false" ? "Removed from the roster. Their history is kept." : "Profile saved. The agent uses it from the next check.");
+    } else if (d.act === "note-decide") await post(`/api/notes/${d.id}`, { action: d.action, by: actor() });
+    else if (d.act === "new-client") {
+      const name = prompt("Company name of the new client");
+      if (!name) return;
+      const owner = prompt("Name of its owner or quality lead (the first person on the roster)");
+      if (!owner) return;
+      const t = await post("/api/tenants", { name, owner });
+      location.search = `?t=${encodeURIComponent(t.id)}`;
+      return;
+    }
     else if (d.act === "demo") {
       const out = await post("/api/demo");
       toast(out.added ? `${out.added} messy files dumped from Riverside Precision Machining.` : "Demo files are already loaded.");
@@ -201,5 +227,14 @@ document.addEventListener("toggle", (e) => e.target.dataset?.dir && ui.dirs.set(
 $("who").addEventListener("change", () => refresh(true));
 window.addEventListener("hashchange", () => refresh(true));
 
-refresh();
-setInterval(refresh, 1500);
+$("tenant").addEventListener("change", (e) => (location.search = `?t=${encodeURIComponent(e.target.value)}`));
+
+async function boot() {
+  ui.tenants = (await (await fetch("/api/tenants")).json()).tenants;
+  const asked = new URLSearchParams(location.search).get("t");
+  ui.tenant = ui.tenants.some((t) => t.id === asked) ? asked : ui.tenants[0].id;
+  $("tenant").innerHTML = ui.tenants.map((t) => `<option value="${esc(t.id)}" ${t.id === ui.tenant ? "selected" : ""}>${esc(t.name)}</option>`).join("");
+  refresh();
+  setInterval(refresh, 1500);
+}
+boot();

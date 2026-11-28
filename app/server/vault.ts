@@ -5,18 +5,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { CLAUSES, GROUPS } from "./clauses.ts";
 import * as domain from "./domain.ts";
-import { db, VAULT_DIR } from "./store.ts";
+import { db, vaultDir } from "./store.ts";
 
 const safe = (s: string) => s.replace(/[\/\\:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 90) || "untitled";
 const day = (iso?: string) => (iso ?? "").slice(0, 10);
 
 function write(rel: string, content: string) {
-  const p = path.join(VAULT_DIR, rel);
+  const p = path.join(vaultDir(), rel);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, content);
 }
 function copy(rel: string, from: string) {
-  const p = path.join(VAULT_DIR, rel);
+  const p = path.join(vaultDir(), rel);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   try {
     fs.copyFileSync(from, p);
@@ -34,14 +34,14 @@ export function rebuildVault() {
 }
 
 function build() {
-  fs.rmSync(VAULT_DIR, { recursive: true, force: true });
+  fs.rmSync(vaultDir(), { recursive: true, force: true });
   if (!db.items.length) return;
   const byClause = domain.evidenceByClause();
   const r = domain.readiness();
   const gauges = domain.gaugeRegister();
 
   const index: string[] = [
-    `# QMS vault`,
+    `# QMS vault: ${db.tenant.name}`,
     ``,
     `Generated ${new Date().toISOString()}. Readiness ${r.percent}%: ${r.covered} covered, ${r.partial} partial, ${r.gap} gaps, ${r.na} not applicable.`,
     ``,
@@ -50,7 +50,7 @@ function build() {
     `- \`1 Clauses/\` one folder per ISO 9001 clause: status, evidence copies, what is missing`,
     `- \`2 Controlled documents/\` documents approved by management`,
     `- \`3 Drafts/\` documents awaiting sign-off`,
-    `- \`4 Registers/\` gauge register, decision log, staff requests`,
+    `- \`4 Registers/\` gauge register, decision log, staff roster, staff requests`,
     `- \`5 Submissions/\` every raw submission, untouched`,
     ``,
     `| Clause | Title | Status | Sources |`,
@@ -108,13 +108,22 @@ function build() {
       "\n",
   );
 
+  write(
+    `4 Registers/Staff roster.md`,
+    `# Staff roster and responsibilities\n\n` +
+      db.people
+        .filter((p) => p.active)
+        .map((p) => `## ${p.name} (${p.role})\n\n${p.does || "Not described yet."}\n${p.knows.length ? `\nBest source for: ${p.knows.join("; ")}.\n` : ""}`)
+        .join("\n"),
+  );
+
   for (const it of db.items) copy(`5 Submissions/${it.id} ${safe(it.filename)}`, domain.itemPath(it));
   write(`5 Submissions/index.md`, `# Submissions\n\n` + db.items.map((i) => `- ${i.id} ${i.filename} — ${i.by}, ${i.at}${i.artifact ? ` — ${i.artifact.title}` : ` (${i.status})`}`).join("\n") + "\n");
 }
 
 export type Node = { name: string; path: string; dir: boolean; children?: Node[] };
 export function tree(rel = ""): Node[] {
-  const abs = path.join(VAULT_DIR, rel);
+  const abs = path.join(vaultDir(), rel);
   if (!fs.existsSync(abs)) return [];
   return fs
     .readdirSync(abs, { withFileTypes: true })
@@ -128,7 +137,7 @@ export function tree(rel = ""): Node[] {
 
 // Resolves a vault-relative path and refuses anything that escapes the vault.
 export function resolve(rel: string): string | null {
-  const abs = path.resolve(VAULT_DIR, rel);
-  if (abs !== VAULT_DIR && !abs.startsWith(VAULT_DIR + path.sep)) return null;
+  const abs = path.resolve(vaultDir(), rel);
+  if (abs !== vaultDir() && !abs.startsWith(vaultDir() + path.sep)) return null;
   return fs.existsSync(abs) && fs.statSync(abs).isFile() ? abs : null;
 }

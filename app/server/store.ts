@@ -1,12 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = process.env.STASIS_DATA_DIR || path.join(ROOT, "data");
-export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
-export const VAULT_DIR = path.join(DATA_DIR, "vault");
-const DB_FILE = path.join(DATA_DIR, "db.json");
+const TENANTS_DIR = path.join(DATA_DIR, "tenants");
 
 export type Evidence = {
   clause: string;
@@ -75,14 +74,36 @@ export type Doc = {
   approvedAt?: string;
   generatedBy: string;
 };
-export type Person = { name: string; role: string };
+// A staff profile. The agent reads these to decide who to ask; only people edit them.
+export type Person = {
+  id: string; // P-001
+  name: string;
+  role: string;
+  does: string; // what this person actually does day to day
+  knows: string[]; // records, machines, customers or topics they are the best source for
+  reach: string; // how they can realistically answer (phone on the floor, desk with email...)
+  active: boolean;
+};
+// Something the agent noticed about a person in the dump. It only becomes part of a profile when a human accepts it.
+export type ProfileNote = {
+  id: string; // N-001
+  person: string; // Person id
+  note: string;
+  source: string; // item id
+  quote: string;
+  status: "suggested" | "accepted" | "rejected";
+  createdAt: string;
+  decidedBy?: string;
+};
 export type StaffRequest = {
   id: string; // R-001
   to: string;
   question: string;
   why: string;
+  whyThem: string; // the agent's stated reason for picking this person
   clause: string;
   status: "open" | "answered" | "dismissed";
+  dismissNote?: string;
   createdAt: string;
   closedAt?: string;
   answerItems: string[];
@@ -108,7 +129,10 @@ export type AuditEntry = {
   tool?: string;
   detail: string;
 };
+export type TenantInfo = { id: string; name: string; demo: boolean; createdAt: string };
 export type Db = {
+  tenant: TenantInfo;
+  notes: ProfileNote[];
   items: Item[];
   assessments: Assessment[];
   decisions: Decision[];
@@ -118,62 +142,149 @@ export type Db = {
   requests: StaffRequest[];
   jobs: Job[];
   audit: AuditEntry[];
-  seq: { item: number; decision: number; doc: number; request: number; job: number };
+  seq: { item: number; decision: number; doc: number; request: number; job: number; person: number; note: number };
   assessedAt: string | null;
   assessError: string | null;
 };
 
-const empty = (): Db => ({
+const emptySeq = () => ({ item: 0, decision: 0, doc: 0, request: 0, job: 0, person: 0, note: 0 });
+const empty = (tenant: TenantInfo, people: Person[] = []): Db => ({
+  tenant,
+  notes: [],
   items: [],
   assessments: [],
   decisions: [],
   documents: [],
   na: [],
-  people: [
-    { name: "Dave Chen", role: "Owner" },
-    { name: "Maria Lopez", role: "Supervisor" },
-    { name: "Jamal Ortiz", role: "Operator" },
-    { name: "Ravi Patel", role: "Operator" },
-    { name: "Kayla Wu", role: "Office" },
-  ],
+  people,
   requests: [],
   jobs: [],
   audit: [],
-  seq: { item: 0, decision: 0, doc: 0, request: 0, job: 0 },
+  seq: { ...emptySeq(), person: people.length },
   assessedAt: null,
   assessError: null,
 });
 
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const person = (n: number, name: string, role: string, does: string, knows: string[], reach: string): Person => ({ id: `P-${String(n).padStart(3, "0")}`, name, role, does, knows, reach, active: true });
+// The demo client. Profiles describe the work, because a job title alone does not say who knows what.
+const riversidePeople = (): Person[] => [
+  person(1, "Dave Chen", "Owner", "Runs the business. Quotes jobs, talks to customers, buys material and approves anything that costs money or changes how the shop works.", ["customer requirements and complaints", "purchase orders and quotes", "suppliers and subcontractors", "policy, scope and objectives"], "At a desk with email most of the day."),
+  person(2, "Maria Lopez", "Supervisor", "Runs the shop floor. Assigns jobs, trains operators, decides scrap or rework on rejected parts and does final inspection sign-off.", ["nonconforming parts and the red bin", "final inspection", "setup sheets and travelers", "who is trained on which machine", "gauges and calibration"], "On the floor with a phone; photos and voice notes are easiest."),
+  person(3, "Jamal Ortiz", "Operator", "Sets up and runs the CNC lathes, mostly BRK-220 brackets. Does in-process measurement and fills in first-article sheets.", ["BRK-220 setups", "in-process and first-article measurements", "tool wear and insert changes"], "On the floor with a phone; short text answers or photos."),
+  person(4, "Ravi Patel", "Operator", "Runs the mills and does machine maintenance: coolant, way lube, filters. Keeps the maintenance whiteboard.", ["machine maintenance", "the mills", "SHF-104 shafts"], "On the floor with a phone; short text answers or photos."),
+  person(5, "Kayla Wu", "Office", "Handles invoices, purchase orders, shipping paperwork and filing. Keeps the training sign-in sheets and supplier paperwork.", ["invoices and delivery notes", "material certificates", "training records", "shipping and returns figures"], "At a desk with email and the filing cabinets."),
+];
 
-function load(): Db {
-  try {
-    const db = { ...empty(), ...JSON.parse(fs.readFileSync(DB_FILE, "utf8")) } as Db;
+type Tenant = { id: string; dir: string; db: Db; timer: NodeJS.Timeout | null };
+const tenants = new Map<string, Tenant>();
+const als = new AsyncLocalStorage<Tenant>();
+
+const cur = (): Tenant => {
+  const t = als.getStore();
+  if (!t) throw new Error("No tenant in scope. Every data access must run inside inTenant().");
+  return t;
+};
+
+/** Runs fn with one tenant's data in scope. All data access goes through this; there is no global database. */
+export function inTenant<T>(id: string, fn: () => T): T {
+  const t = tenants.get(id);
+  if (!t) throw new Error(`Unknown tenant: ${id}`);
+  return als.run(t, fn);
+}
+export const hasTenant = (id: string) => tenants.has(id);
+export const tenantIds = () => [...tenants.keys()];
+export const listTenants = () => [...tenants.values()].map((t) => t.db.tenant);
+export const tenantId = () => cur().id;
+
+/** The current tenant's database. It resolves on every access, so it can never point at another tenant's data. */
+export const db = new Proxy({} as Db, {
+  get: (_t, k) => cur().db[k as keyof Db],
+  set: (_t, k, v) => ((cur().db as Record<string | symbol, unknown>)[k] = v, true),
+});
+export const uploadDir = () => path.join(cur().dir, "uploads");
+export const vaultDir = () => path.join(cur().dir, "vault");
+export const tenantUploadDir = (id: string) => path.join(TENANTS_DIR, id, "uploads");
+
+function mount(id: string, fresh?: Db) {
+  const dir = path.join(TENANTS_DIR, id);
+  fs.mkdirSync(path.join(dir, "uploads"), { recursive: true });
+  let data = fresh;
+  if (!data) {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, "db.json"), "utf8"));
+    const info: TenantInfo = raw.tenant ?? { id, name: id, demo: false, createdAt: new Date().toISOString() };
+    data = { ...empty(info), ...raw, tenant: { ...info, id }, seq: { ...emptySeq(), ...raw.seq } } as Db;
+    // Older stores kept people as { name, role } only.
+    data.people = data.people.map((p, i) => ({ id: `P-${String(i + 1).padStart(3, "0")}`, does: "", knows: [], reach: "", active: true, ...p }));
+    data.seq.person = Math.max(data.seq.person, data.people.length);
+    for (const r of data.requests) r.whyThem ??= "";
     // Anything mid-flight when the server stopped goes back in the queue.
-    for (const it of db.items) if (it.status === "processing") it.status = "queued";
-    db.jobs = db.jobs.filter((j) => j.status === "done" || j.status === "error");
-    return db;
-  } catch {
-    return empty();
+    for (const it of data.items) if (it.status === "processing") it.status = "queued";
+    data.jobs = data.jobs.filter((j) => j.status === "done" || j.status === "error");
+  }
+  const t: Tenant = { id, dir, db: data, timer: null };
+  tenants.set(id, t);
+  return t;
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+
+export function createTenant(name: string, owner: { name: string; role: string }): TenantInfo {
+  const base = slug(name) || "client";
+  let id = base;
+  for (let n = 2; tenants.has(id); n++) id = `${base}-${n}`;
+  const info: TenantInfo = { id, name, demo: false, createdAt: new Date().toISOString() };
+  mount(id, empty(info, [person(1, owner.name, owner.role, "", [], "")]));
+  inTenant(id, save);
+  return info;
+}
+
+function boot() {
+  fs.mkdirSync(TENANTS_DIR, { recursive: true });
+  // One-time move of a single-tenant store into the demo tenant.
+  const legacy = path.join(DATA_DIR, "db.json");
+  if (fs.existsSync(legacy) && !fs.existsSync(path.join(TENANTS_DIR, "riverside"))) {
+    const dir = path.join(TENANTS_DIR, "riverside");
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of ["db.json", "uploads", "vault"]) if (fs.existsSync(path.join(DATA_DIR, f))) fs.renameSync(path.join(DATA_DIR, f), path.join(dir, f));
+  }
+  for (const e of fs.readdirSync(TENANTS_DIR, { withFileTypes: true })) {
+    if (!e.isDirectory() || !fs.existsSync(path.join(TENANTS_DIR, e.name, "db.json"))) continue;
+    try {
+      mount(e.name);
+    } catch (err) {
+      console.error(`Could not load tenant ${e.name}:`, err);
+    }
+  }
+  const demoInfo = (): TenantInfo => ({ id: "riverside", name: "Riverside Precision Machining", demo: true, createdAt: new Date().toISOString() });
+  if (!tenants.has("riverside")) {
+    mount("riverside", empty(demoInfo(), riversidePeople()));
+    inTenant("riverside", save);
+  } else {
+    // A migrated demo store gets its name and the written profiles, unless someone has already edited them.
+    const d = tenants.get("riverside")!.db;
+    if (d.tenant.name === "riverside") Object.assign(d.tenant, { name: demoInfo().name, demo: true });
+    const seed = riversidePeople();
+    for (const p of d.people) if (!p.does) Object.assign(p, seed.find((x) => x.name === p.name) ? { ...seed.find((x) => x.name === p.name)!, id: p.id } : {});
+    inTenant("riverside", save);
   }
 }
 
-export let db: Db = load();
-
-let timer: NodeJS.Timeout | null = null;
 export function save() {
-  if (timer) return;
-  timer = setTimeout(() => {
-    timer = null;
-    const tmp = DB_FILE + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-    fs.renameSync(tmp, DB_FILE);
+  const t = cur();
+  if (t.timer) return;
+  t.timer = setTimeout(() => {
+    t.timer = null;
+    const file = path.join(t.dir, "db.json");
+    fs.writeFileSync(file + ".tmp", JSON.stringify(t.db, null, 2));
+    fs.renameSync(file + ".tmp", file);
   }, 100);
 }
 
+/** Clears a tenant's submissions and everything derived from them. Staff profiles are setup, not data, so they stay. */
 export function reset() {
-  for (const f of fs.readdirSync(UPLOAD_DIR)) fs.rmSync(path.join(UPLOAD_DIR, f), { force: true });
-  db = empty();
+  const t = cur();
+  for (const f of fs.readdirSync(uploadDir())) fs.rmSync(path.join(uploadDir(), f), { force: true });
+  t.db = { ...empty(t.db.tenant, t.db.people), seq: { ...emptySeq(), person: t.db.seq.person } };
   save();
 }
 
@@ -183,7 +294,9 @@ export function audit(kind: AuditEntry["kind"], detail: string, extra: { job?: s
   save();
 }
 
-export const nextId = (kind: "item" | "decision" | "doc" | "request" | "job") => {
-  const prefix = { item: "E", decision: "Q", doc: "D", request: "R", job: "J" }[kind];
+export const nextId = (kind: keyof Db["seq"]) => {
+  const prefix = { item: "E", decision: "Q", doc: "D", request: "R", job: "J", person: "P", note: "N" }[kind];
   return `${prefix}-${String(++db.seq[kind]).padStart(3, "0")}`;
 };
+
+boot();

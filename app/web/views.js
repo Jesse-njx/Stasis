@@ -1,5 +1,5 @@
 // Pure render functions: state in, HTML string out. Every dynamic value goes through esc().
-import { LABEL, actor, actorName, esc, src, ui } from "./app.js";
+import { LABEL, actor, actorName, esc, src, ui, url } from "./app.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
@@ -30,6 +30,8 @@ function requestCard(r, mine) {
     <header><span class="id">${esc(r.id)}</span><span class="chip">Clause ${esc(r.clause)}</span><span class="meta">to ${esc(r.to)} · ${esc(when(r.createdAt))}</span>${open ? "" : `<span class="pill ${r.status === "answered" ? "covered" : "na"}">${esc(r.status)}</span>`}</header>
     <h3>${esc(r.question)}</h3>
     <p class="meta">Why Stasis is asking: ${esc(r.why)}</p>
+    ${r.whyThem ? `<p class="meta">Why ${mine ? "you" : esc(r.to)}: ${esc(r.whyThem)}</p>` : ""}
+    ${r.dismissNote ? `<p class="meta">Declined: ${esc(r.dismissNote)}</p>` : ""}
     ${
       open && mine
         ? `<div class="drop answer" data-id="${esc(r.id)}">
@@ -50,7 +52,7 @@ function map(s) {
     return empty(
       "Nothing has been dumped yet",
       "Stasis starts from whatever the shop already has: photos of travelers, emails, spreadsheets, texts, half-finished procedures. Nobody sorts anything.",
-      `<p><a class="btn primary" href="#/inbox">Go to the inbox</a> <button class="btn" data-act="demo">Load the Riverside demo dump</button></p>`,
+      `<p><a class="btn primary" href="#/inbox">Go to the inbox</a> ${s.tenant.demo ? `<button class="btn" data-act="demo">Load the Riverside demo dump</button>` : ""}</p>`,
     );
   const r = s.readiness;
   const total = r.covered + r.partial + r.gap + r.na || 1;
@@ -91,7 +93,7 @@ function map(s) {
         <p class="legend"><span class="dot covered"></span>${r.covered} covered <span class="dot partial"></span>${r.partial} partial <span class="dot gap"></span>${r.gap} gaps <span class="dot na"></span>${r.na} not applicable</p>
         <p class="meta">${s.items.length} submissions · last checked ${esc(when(s.assessedAt)) || "never"}${s.assessError ? ` · <span class="err">${esc(s.assessError)}</span>` : ""}</p>
       </div>
-      <div class="summary-actions"><button class="btn" data-act="assess">Re-check now</button><a class="btn" href="/api/audit-pack.md">Download readiness pack</a></div>
+      <div class="summary-actions"><button class="btn" data-act="assess">Re-check now</button><a class="btn" href="${esc(url("/api/audit-pack.md"))}">Download readiness pack</a></div>
     </section>
     ${overdue.length ? `<p class="alert">Overdue calibration: ${overdue.map((g) => `<b>${esc(g.gauge_id)}</b> (due ${esc(g.due)})`).join(", ")}. Parts measured with an overdue gauge are a likely audit finding.</p>` : ""}
     ${groups}${gauges}`;
@@ -136,7 +138,7 @@ function inbox(s) {
       <div class="drop big">
         <h2>Dump anything</h2>
         <p>Photos, emails, spreadsheets, scanned travelers, half-written procedures. Drop them here as they are.</p>
-        <p><button class="btn primary" data-act="pick">Choose files</button> ${s.items.length ? "" : `<button class="btn" data-act="demo">Load the Riverside demo dump</button>`}</p>
+        <p><button class="btn primary" data-act="pick">Choose files</button> ${s.items.length || !s.tenant.demo ? "" : `<button class="btn" data-act="demo">Load the Riverside demo dump</button>`}</p>
       </div>
       <div class="panel">
         <h2>Or just say it</h2>
@@ -192,11 +194,11 @@ function vault() {
   const t = ui.vaultTree ?? [];
   if (!t.length) return empty("The vault is empty", "Once something is dumped, Stasis generates an auditor-ready folder tree here: one folder per clause, controlled documents, registers, and every raw submission. Nobody files anything by hand.");
   const p = ui.vaultPath;
-  const url = p ? `/api/vault/file?path=${encodeURIComponent(p)}` : "";
+  const file = p ? url(`/api/vault/file?path=${encodeURIComponent(p)}`) : "";
   const preview = !p
     ? `<p class="meta">Pick a file. Start with README.md for the index.</p>`
-    : `<header><b>${esc(p)}</b> <a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">Open raw</a></header>` +
-      (ui.vaultText != null ? `<pre>${esc(ui.vaultText)}</pre>` : /\.(png|jpe?g|gif|webp)$/i.test(p) ? `<img src="${esc(url)}" alt="">` : `<p class="meta">No inline preview for this file type.</p>`);
+    : `<header><b>${esc(p)}</b> <a class="btn small" href="${esc(file)}" target="_blank" rel="noopener">Open raw</a></header>` +
+      (ui.vaultText != null ? `<pre>${esc(ui.vaultText)}</pre>` : /\.(png|jpe?g|gif|webp)$/i.test(p) ? `<img src="${esc(file)}" alt="">` : `<p class="meta">No inline preview for this file type.</p>`);
   return `<p class="lede">Generated from the dump after every job and decision. It can be deleted and rebuilt at any time; the raw submissions are the source of truth.</p>
     <div class="vault"><nav class="tree" data-scroll="tree">${treeHtml(t)}</nav><section class="preview" data-scroll="preview">${preview}</section></div>`;
 }
@@ -239,4 +241,47 @@ function agent(s) {
     </div>`;
 }
 
-export const views = { map, inbox, decisions, vault, agent, clause };
+function personForm(p) {
+  const id = p?.id ?? "new";
+  const v = (x) => esc(x ?? "");
+  return `<article class="card person editing">
+    <h3>${p ? `Edit ${esc(p.name)}` : "Add a person"}</h3>
+    <div class="form">
+      <label>Name<input data-keep="p-${esc(id)}-name" value="${v(p?.name)}" placeholder="First and last name"></label>
+      <label>Role<input data-keep="p-${esc(id)}-role" value="${v(p?.role)}" placeholder="e.g. Supervisor"></label>
+      <label class="wide">What they actually do<textarea data-keep="p-${esc(id)}-does" rows="3" placeholder="Day to day, in plain words: what they run, decide, check or keep.">${v(p?.does)}</textarea></label>
+      <label class="wide">Best source for <span class="meta">one per line</span><textarea data-keep="p-${esc(id)}-knows" rows="4" placeholder="e.g. calibration certificates">${v(p?.knows.join("\n"))}</textarea></label>
+      <label class="wide">How to reach them<input data-keep="p-${esc(id)}-reach" value="${v(p?.reach)}" placeholder="e.g. On the floor with a phone; photos are easiest"></label>
+    </div>
+    <footer><button class="btn primary" data-act="person-save" data-id="${esc(id)}">Save profile</button>
+      <button class="btn" data-act="person-cancel">Cancel</button>
+      ${p?.active ? `<button class="btn ghost" data-act="person-save" data-id="${esc(id)}" data-active="false">Remove from roster</button>` : ""}</footer>
+  </article>`;
+}
+
+function people(s) {
+  const card = (p) => {
+    if (ui.editPerson === p.id) return personForm(p);
+    const notes = s.notes.filter((n) => n.person === p.id && n.status !== "rejected");
+    return `<article class="card person ${p.active ? "" : "dismissed"}">
+      <header><span class="id">${esc(p.id)}</span><h3>${esc(p.name)}</h3><span class="chip">${esc(p.role)}</span>${p.active ? "" : `<span class="pill na">not on roster</span>`}
+        <button class="btn small" data-act="person-edit" data-id="${esc(p.id)}">Edit</button></header>
+      <p>${p.does ? esc(p.does) : `<span class="err">No description yet. Until someone writes what ${esc(p.name.split(" ")[0])} actually does, the agent can only guess when to ask them.</span>`}</p>
+      ${p.knows.length ? `<p class="meta">Best source for</p><p>${p.knows.map((k) => `<span class="chip ok">${esc(k)}</span>`).join(" ")}</p>` : ""}
+      ${p.reach ? `<p class="meta">Reach: ${esc(p.reach)}</p>` : ""}
+      ${notes
+        .map(
+          (n) => `<div class="note ${esc(n.status)}"><p>${n.status === "suggested" ? `<span class="pill partial">Suggested by the agent</span> ` : `<span class="pill covered">Learned</span> `}${esc(n.note)}</p>
+          <blockquote>${esc(n.quote)}</blockquote><p class="meta">from ${src(n.source)}</p>
+          ${n.status === "suggested" ? `<footer><button class="btn small primary" data-act="note-decide" data-id="${esc(n.id)}" data-action="accept">Add to profile</button> <button class="btn small" data-act="note-decide" data-id="${esc(n.id)}" data-action="reject">Not true</button></footer>` : ""}</div>`,
+        )
+        .join("")}
+      <p class="meta">${p.open} open request${p.open === 1 ? "" : "s"} · ${p.answered} answered · ${p.submitted} submission${p.submitted === 1 ? "" : "s"}</p>
+    </article>`;
+  };
+  return `<p class="lede">The agent decides who to ask by reading these profiles. A job title is not enough: write what each person actually does and what they are the best source for. Only people edit profiles; the agent can suggest a note, and someone here accepts or rejects it.</p>
+    <p>${ui.editPerson === "new" ? "" : `<button class="btn primary" data-act="person-edit" data-id="new">Add a person</button>`}</p>
+    <div class="cards">${ui.editPerson === "new" ? personForm(null) : ""}${s.people.map(card).join("")}</div>`;
+}
+
+export const views = { map, inbox, decisions, people, vault, agent, clause };

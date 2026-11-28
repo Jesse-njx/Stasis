@@ -177,6 +177,15 @@ blockquote { margin: 4px 0; font: 13px/1.5 var(--mono); overflow-wrap: anywhere;
 .empty h2 { font-size: 24px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; max-width: 90vw; }
 
+.person header h3 { margin: 0; flex: 1; }
+.chip { white-space: normal; }
+.note { border-left: 3px solid var(--partial); padding-left: 10px; margin: 10px 0; }
+.note.accepted { border-left-color: var(--covered); }
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.form .wide { grid-column: 1 / -1; }
+input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
+
 @media (max-width: 860px) {
   .cols, .vault { grid-template-columns: 1fr; height: auto; }
   .view { padding: 16px; }
