@@ -1,0 +1,18 @@
+From: Dave Chen
+To: purchasing@haldenautomotive.example
+Subject: RE: Purchase order 4471
+Date: 2026-03-30
+
+Hi Sam,
+
+We confirm PO 4471: 2,000 pcs BRK-220 to drawing rev D, 500 per week starting week of April 13, at the quoted price. I checked capacity with Maria and we have the material on order.
+
+Note your PO text still says drawing rev C. We are building to rev D per the drawing you sent on March 12. Please confirm.
+
+Dave
+
+> PURCHASE ORDER 4471 - Halden Automotive
+> Part: BRK-220 bracket, aluminum 6061-T6, per customer drawing BRK-220 rev C
+> Qty 2,000. Delivery 500/wk.
+> Supplier to provide material cert with first shipment.
+> Parts to be made strictly per drawing. No changes without written approval from Halden engineering.

@@ -1,0 +1,13 @@
+FIRST PIECE / INSPECTION SHEET          Job no. 2291
+Part: BRK-220   Drawing rev D     Machine: Haas 2    Date: 2026-04-16
+Material heat no. H-44172
+
+Feature            Nominal / tol          Measured    Gauge    OK?
+Bore dia           22.000 +0.021/-0       22.012      BG-11    ok
+Overall length     84.00 +/-0.10          84.03       CAL-07   ok
+Hole position      +/-0.05                0.02        CMM      ok
+Surface finish     Ra 1.6                 visual ok   -        ok
+
+First piece inspected by: J. Ortiz     Approved to run: M. Lopez 4/16
+
+In-process bore check every 20 pcs:  22.012  22.014  22.015  22.017  22.019  22.020  22.022(!)  

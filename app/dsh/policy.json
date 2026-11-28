@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "summary": "The Stasis agent can read submissions and file proposals. It cannot run commands, touch files, reach the network, approve anything, or delete anything.",
+  "allowedTools": [
+    "stasis_get_submission",
+    "stasis_record_artifact",
+    "stasis_set_assessments",
+    "stasis_propose_decision",
+    "stasis_ask_employee",
+    "stasis_save_draft"
+  ],
+  "jobs": {
+    "intake": ["stasis_record_artifact"],
+    "assess": ["stasis_get_submission", "stasis_set_assessments", "stasis_propose_decision", "stasis_ask_employee"],
+    "draft": ["stasis_get_submission", "stasis_save_draft"]
+  },
+  "limits": {
+    "callsPerJob": 60,
+    "requestsPerJob": 6,
+    "decisionsPerJob": 8,
+    "openRequestsPerPerson": 3
+  },
+  "removedCapabilities": [
+    "shell (bash, PowerShell, terminals, background jobs, subprocesses)",
+    "file tools (read, write, edit) and working-directory changes",
+    "MCP servers and web tools",
+    "subagents, plugin management, scheduling of its own work"
+  ],
+  "neverAvailable": [
+    "approving or rejecting a decision",
+    "marking a document as controlled",
+    "declaring a clause not applicable",
+    "deleting or editing a submission",
+    "messaging anyone outside the staff roster"
+  ]
+}

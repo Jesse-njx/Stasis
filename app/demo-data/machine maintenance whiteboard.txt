@@ -1,0 +1,8 @@
+(typed from photo of whiteboard by the tool crib)
+
+MAINTENANCE
+Haas 1    way lube checked 4/6 RP       spindle warmup daily
+Haas 2    coolant change FRI 4/17 - done RP      chip conveyor jam 4/21 fixed
+Haas 3    serviced by dealer 3/2, next due sept
+Lathe     way lube 4/6 RP
+Compressor  drain weekly - TB

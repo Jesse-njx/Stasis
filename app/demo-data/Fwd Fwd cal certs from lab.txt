@@ -1,0 +1,17 @@
+From: Maria Lopez <maria@riversideprecision.example>
+To: Dave Chen
+Subject: Fwd: Fwd: cal certs from lab
+Date: 2026-02-24
+
+dave - certs attached from Tri-County Metrology, filing them in the binder
+
+---------- Forwarded message ----------
+From: service@tricountymetrology.example
+Subject: Calibration certificates - Riverside Precision Machining
+
+Please find calibration certificates for the instruments returned this week.
+
+Cert # LAB-77812  Micrometer 0-25 mm, your ID MIC-03. Calibrated 2026-01-15. Result: PASS. Next due 2027-01-15.
+Cert # LAB-77950  Bore gauge 18-35 mm, your ID BG-11. Calibrated 2026-02-20. Result: PASS. Next due 2027-02-20.
+
+Standards used are traceable to national standards. Invoice to follow.

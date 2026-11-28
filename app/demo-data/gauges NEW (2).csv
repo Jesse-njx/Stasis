@@ -1,0 +1,9 @@
+gauge list - updated by maria (old one is wrong dont use)
+,,,,,,
+Gauge ID,Type,Range,Last calibrated,Due,Result,Cert #
+MIC-03,Micrometer,0-25 mm,2026-01-15,2027-01-15,Pass,LAB-77812
+CAL-07,Caliper,0-150 mm,2025-09-10,2026-09-10,-,-
+BG-11,Bore gauge,18-35 mm,2026-02-20,2027-02-20,Pass,LAB-77950
+HG-02,Height gauge,0-300 mm,2026-03-04,2027-03-04,Pass,LAB-78102
+,,,,,,
+CAL-07 lives on bench 2 final inspection,,,,,,

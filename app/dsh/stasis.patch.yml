@@ -1,0 +1,70 @@
+# Stasis composition over the sdk-minimal profile.
+# Layer 1 of the agent restrictions: capabilities the agent must not have are not mounted at all.
+
+# --- Removed: shell, terminals, subprocesses, background jobs
+- id: terminal-bash
+  disabled: true
+- id: terminal-pwsh
+  disabled: true
+- id: persistent-bash
+  disabled: true
+- id: persistent-pwsh
+  disabled: true
+- id: pty
+  disabled: true
+- id: jobs
+  disabled: true
+
+# --- Removed: file tools and working-directory changes
+- id: tool-fs
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+
+# --- Removed: MCP
+- id: mcp-resources
+  disabled: true
+
+# --- Sandbox: read-only, in case anything file-capable is ever mounted by mistake
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()
+
+# --- Model route: the configured OpenAI-compatible endpoint replaces the DeepSeek route
+- id: llm-deepseek
+  disabled: true
+
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    personaPrefix: !!js process.env.STASIS_PERSONA
+
+- insert:
+    - id: llm-stasis
+      name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          stasis:
+            displayName: Stasis model route
+            apiKeyEnv: LLM_API_KEY
+            api: openai-completions
+            baseURL: !!js process.env.LLM_BASE_URL
+            models:
+              - id: !!js process.env.LLM_MODEL
+                contextWindow: 128000
+                # The model reasons before it answers, and reasoning counts against the output cap.
+                # Declaring the levels lets the host pick one (STASIS_REASONING, default low).
+                reasoningEfforts:
+                  low: low
+                  medium: medium
+                  high: high
+
+    # Layer 2: monotonic allowlist guard and registry audit
+    - id: stasis-guard
+      name: ./plugins/stasis-guard/index.js
+
+    # The only tools the agent has. Each one forwards to the Stasis host, which enforces the rest.
+    - id: stasis-tools
+      name: ./plugins/stasis-tools/index.js

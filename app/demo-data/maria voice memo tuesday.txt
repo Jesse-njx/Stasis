@@ -1,0 +1,17 @@
+[voice memo transcript, 3:42, Maria Lopez, shop supervisor]
+
+ok so dave asked me to just talk through how we run the bracket job so here goes.
+
+BRK-220, the aluminum bracket for Halden. Bar stock comes in from Alumet, I check the delivery note against the PO and the mill cert has to be in the envelope or I don't sign for it. We write the heat number on the job traveler with a marker.
+
+Setup, the operator loads the cnc program from the server, it's always the one matching the drawing rev on the traveler. First piece off the machine comes to me or to Jamal, we measure the bore with BG-11 and the overall length with the caliper on bench 2, and we initial the first piece box on the traveler. Nobody runs the lot until the first piece is signed.
+
+During the run they check the bore every twenty parts.
+
+The boring bar insert, honestly we change it when it looks bad. There's no number. Jamal knows by the sound, the new guys don't. That's probably how we got the oversize bores in April.
+
+If a part is out of tolerance it gets a red tag and goes in the red bin by the inspection bench. I decide scrap or rework, usually same day. If the customer would have to accept it as is I call Dave, only Dave can sign for that.
+
+Final inspection is me, I check five from every lot against the drawing and sign the traveler ok to ship.
+
+that's basically it. most of this is in my head, sorry.

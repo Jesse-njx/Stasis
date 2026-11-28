@@ -1,0 +1,21 @@
+{
+  "name": "stasis",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Stasis MVP: dump everything, get an ISO 9001 readiness map with evidence, gaps and sign-offs.",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.ts",
+    "dev": "node --env-file-if-exists=.env --watch server/index.ts"
+  },
+  "engines": {
+    "node": ">=23.6"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-sdk-client": "^0.2.2-rc.5",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,18 @@
+From: Priya Nair <priya.nair@haldenautomotive.example>
+To: Dave Chen
+Subject: RE: RE: URGENT brk-220 bores
+Date: 2026-04-24
+
+Dave,
+
+This is the second time this month. 14 pieces from your shipment of April 20 (your job 2291) failed our incoming inspection, bore diameter over the top limit. We had to sort the whole lot on our dock and we were close to a line-down on Thursday.
+
+This is not acceptable for a part we buy every week. I need to know what caused it and what you are changing so it does not happen again. Please reply by Wednesday with your root cause.
+
+As a reminder this goes on your supplier scorecard for Q2.
+
+Priya Nair
+Supplier Quality, Halden Automotive
+
+> On 2026-04-22 Dave Chen wrote:
+> Priya, sorry about this, we'll replace the 14 pcs on Friday's truck. Looking into it.

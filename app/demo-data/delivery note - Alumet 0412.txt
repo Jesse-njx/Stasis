@@ -1,0 +1,10 @@
+ALUMET METALS SUPPLY                       DELIVERY NOTE  DN-58831
+Deliver to: Riverside Precision Machining
+Date: 2026-04-12          Your PO: RP-1187
+
+Qty   Description                              Heat no.
+40    6061-T6 round bar 2.5 in x 12 ft         H-44172
+
+Material cert enclosed: MTR-44172 (mill cert, 6061-T6, conforms to ASTM B221)
+
+Received by: M. Lopez   4/12   checked against PO, cert in envelope
