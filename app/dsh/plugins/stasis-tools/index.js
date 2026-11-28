@@ -46,6 +46,7 @@ export function apply(ctx) {
               type: req(str('"retain" proves something was done; "maintain" describes how things are done.', { enum: ['maintain', 'retain'] })),
               strength: req(str('"strong" if an auditor would accept it as it stands; "weak" if informal, partial or indirect.', { enum: ['strong', 'weak'] })),
               quote: req(str('Verbatim excerpt from the submission, at most a few lines.')),
+              at: { type: 'number', description: 'For a video or audio recording only: the second where this is heard or seen.' },
               why: req(str('One sentence on why this supports the clause.')),
             }),
             'One entry per clause this submission genuinely supports. Empty if none.',
@@ -134,6 +135,31 @@ export function apply(ctx) {
       },
       output: text,
       execute: forward('ask_employee'),
+    }),
+
+    defineTool({
+      name: 'stasis_look',
+      description:
+        'Look at a video recording or a photo. You never receive the image: the host shows the moments you name to a vision model and returns what it reports. Ask one specific question (for example "What is written on the tag on the caliper?"). For a video give the seconds to look at; for a photo leave them out.',
+      parameters: {
+        submission_id: req(str('Submission id of the video or photo.')),
+        at_seconds: list({ type: 'number', description: 'A moment in the recording, in seconds from the start.' }, 'Moments to look at (videos only).'),
+        question: req(str('What you want to know about what is visible.')),
+      },
+      output: text,
+      execute: forward('look'),
+    }),
+
+    defineTool({
+      name: 'stasis_recall_request',
+      description:
+        'Withdraw one of your own open questions to a staff member, so it no longer sits in their inbox. Use it when the answer has arrived another way, the question duplicates another, it went to the wrong person, or it is no longer worth their time. This cannot touch decision cards.',
+      parameters: {
+        id: req(str('Request id, for example R-004.')),
+        reason: req(str('One sentence on why it is withdrawn. The person and the audit log will show it.')),
+      },
+      output: text,
+      execute: forward('recall_request'),
     }),
 
     defineTool({

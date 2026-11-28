@@ -12,10 +12,25 @@ export const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg"
 export const MAX_TEXT_CHARS = 200_000;
 
 export const itemPath = (it: Item) => path.join(uploadDir(), it.stored);
-export const itemKind = (it: Pick<Item, "filename">): "image" | "pdf" | "text" => {
+export const VIDEO_TYPES: Record<string, string> = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm" };
+export const AUDIO_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".weba": "audio/webm" };
+export const itemKind = (it: Pick<Item, "filename">): "image" | "pdf" | "text" | "video" | "audio" => {
   const ext = path.extname(it.filename).toLowerCase();
-  return IMAGE_TYPES[ext] ? "image" : ext === ".pdf" ? "pdf" : "text";
+  return IMAGE_TYPES[ext] ? "image" : VIDEO_TYPES[ext] ? "video" : AUDIO_TYPES[ext] ? "audio" : ext === ".pdf" ? "pdf" : "text";
 };
+export const isMedia = (it: Pick<Item, "filename">) => ["image", "video", "audio"].includes(itemKind(it));
+export const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** What the agent may read and quote from a submission. For a recording or photo that is the transcript plus whatever the vision model reported. */
+export function sourceText(it: Item): string {
+  if (!isMedia(it)) return readText(it);
+  const m = it.media;
+  const kind = itemKind(it);
+  const head = kind === "image" ? `${it.id} is a photo.` : `${it.id} is a ${kind} recording, ${clock(m?.duration ?? 0)} long.`;
+  const transcript = m?.transcript.length ? `Transcript (${m.transcriptSource === "recorder" ? "captured live by the recorder" : "speech-to-text"}):\n${m.transcript.map((s) => `[${clock(s.start)}] ${s.text}`).join("\n")}` : kind === "image" ? "" : "No transcript is available for this recording.";
+  const looks = m?.looks.length ? `What was seen when looking at it:\n${m.looks.map((l) => `[${clock(l.at)}] (asked: ${l.question}) ${l.text}`).join("\n")}` : "Nothing has been looked at yet. Use stasis_look.";
+  return [head, transcript, looks].filter(Boolean).join("\n\n");
+}
 
 export function readText(it: Item): string {
   if (itemKind(it) !== "text") throw new Error("This submission is not text.");
@@ -131,7 +146,39 @@ export function decide(id: string, action: "approve" | "reject", by: string) {
     }
   }
   if (d.effect.type === "na" && action === "approve" && !db.na.includes(d.effect.clause)) db.na.push(d.effect.clause);
+  (d.history ??= []).push({ action: d.status, by, at: d.decidedAt });
   audit("rule", `${by} ${d.status} ${d.id}: ${d.title}`);
+  return d;
+}
+
+/** Takes a sign-off back. The card returns to pending and whatever the decision changed is reversed; the history keeps both steps. */
+export function undo(id: string, by: string) {
+  const d = db.decisions.find((x) => x.id === id);
+  if (!d) throw new Error("Unknown decision.");
+  if (d.status === "pending") throw new Error("This decision has not been made yet.");
+  const was = d.status;
+  if (d.effect.type === "approve_doc") {
+    const docId = d.effect.docId;
+    const doc = db.documents.find((x) => x.id === docId);
+    if (doc) {
+      doc.status = "draft";
+      delete doc.approvedBy;
+      delete doc.approvedAt;
+    }
+  }
+  if (d.effect.type === "na" && was === "approved") {
+    const clause = d.effect.clause;
+    db.na = db.na.filter((c) => c !== clause);
+    // The clause is back in scope but has not been judged; it reads as a gap until the next check.
+    const a = db.assessments.find((x) => x.clause === clause);
+    if (a?.status === "na") Object.assign(a, { status: "gap", rationale: "Back in scope after the not-applicable decision was undone. Waiting for the next check.", missing: [], tasks: [] });
+  }
+  d.status = "pending";
+  delete d.decidedBy;
+  delete d.decidedAt;
+  (d.history ??= []).push({ action: "undone", by, at: new Date().toISOString() });
+  audit("rule", `${by} undid the ${was === "approved" ? "approval" : "rejection"} of ${d.id}: ${d.title}`);
+  save();
   return d;
 }
 

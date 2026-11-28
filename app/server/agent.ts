@@ -19,6 +19,7 @@ import * as domain from "./domain.ts";
 import { assessOffline, draftOffline, ingestOffline } from "./offline.ts";
 import { audit, DATA_DIR, db, inTenant, nextId, ROOT, save, tenantId, tenantIds } from "./store.ts";
 import type { Artifact, Assessment, Item, Job } from "./store.ts";
+import * as media from "./media.ts";
 import { rebuildVault } from "./vault.ts";
 
 const env = process.env;
@@ -26,7 +27,7 @@ export const policy = JSON.parse(fs.readFileSync(path.join(ROOT, "dsh/policy.jso
   summary: string;
   allowedTools: string[];
   jobs: Record<Job["type"], string[]>;
-  limits: { callsPerJob: number; requestsPerJob: number; decisionsPerJob: number; openRequestsPerPerson: number; profileNotesPerJob: number };
+  limits: { callsPerJob: number; requestsPerJob: number; decisionsPerJob: number; openRequestsPerPerson: number; profileNotesPerJob: number; looksPerJob: number; framesPerLook: number; recallsPerJob: number };
   removedCapabilities: string[];
   neverAvailable: string[];
 };
@@ -91,7 +92,12 @@ function intakePrompt(items: Item[], texts: Map<string, string>) {
     const head = `Submission ${it.id}\nFile name: ${it.filename}\nSubmitted by: ${it.by}\nSubmitted at: ${it.at}`;
     const req = it.requestId && db.requests.find((r) => r.id === it.requestId);
     const ctx = req ? `\nThis answers a question Stasis asked ${req.to} about clause ${req.clause}: "${req.question}"` : "";
-    return texts.has(it.id) ? `${head}${ctx}\n<submission id="${it.id}">\n${texts.get(it.id)}\n</submission>` : `${head}${ctx}\nThe content is the attached image.`;
+    if (!domain.isMedia(it)) return `${head}${ctx}\n<submission id="${it.id}">\n${texts.get(it.id)}\n</submission>`;
+    return `${head}${ctx}\n<submission id="${it.id}">\n${domain.sourceText(it)}\n</submission>\nYou cannot see this ${domain.itemKind(it)} directly. ${
+      domain.itemKind(it) === "audio"
+        ? "Work from the transcript."
+        : `Call stasis_look with this id${domain.itemKind(it) === "video" ? ", the seconds you want to see (start with a spread across the recording, then go back to moments the transcript makes interesting)" : ""} and a specific question. Evidence from it must quote the transcript or what stasis_look reported, word for word, and give the second in "at".`
+    }`;
   });
   return `Job: intake. Today is ${domain.today()}.
 File each submission below by calling stasis_record_artifact exactly once per submission id.
@@ -159,7 +165,7 @@ ${JSON.stringify(db.documents.filter((d) => d.status === "approved").map((d) => 
 
 Clauses declared not applicable by management (skip them): ${JSON.stringify(db.na)}
 Decisions already made: ${JSON.stringify(decided)}
-Requests already open: ${JSON.stringify(open)}
+Requests already open (recall with stasis_recall_request any that are answered by now, duplicated, sent to the wrong person, or no longer worth someone's time; at most ${policy.limits.recallsPerJob}): ${JSON.stringify(db.requests.filter((r) => r.status === "open").map((r) => ({ id: r.id, to: r.to, clause: r.clause, question: r.question, asked: r.createdAt.slice(0, 10) })))}
 Requests a person declined as not theirs to answer: ${JSON.stringify(db.requests.filter((r) => r.status === "dismissed").map((r) => ({ declined_by: r.to, clause: r.clause, question: r.question, note: r.dismissNote ?? "" })))}
 Profile notes already suggested (do not repeat): ${JSON.stringify(db.notes.map((n) => ({ person: db.people.find((p) => p.id === n.person)?.name, note: n.note, status: n.status })))}`;
 }
@@ -264,6 +270,10 @@ type Running = {
   texts: Map<string, string>;
   requests: number;
   focus: string[] | null;
+  lookedMs: number;
+  lookingSince: number;
+  looks: number;
+  recalls: number;
   notes: number;
   drafted: boolean;
 };
@@ -356,17 +366,23 @@ async function pump() {
 async function runWithAgent(job: Job) {
   const h = await ensureHarness();
   const items = db.items.filter((i) => job.items.includes(i.id));
-  running = { job, proposed: new Map(), proposals: [], texts: new Map(), requests: 0, focus: null, notes: 0, drafted: false };
+  running = { job, proposed: new Map(), proposals: [], texts: new Map(), requests: 0, focus: null, looks: 0, lookedMs: 0, lookingSince: 0, recalls: 0, notes: 0, drafted: false };
   let prompt: string | { type: string; [k: string]: unknown }[];
 
   if (job.type === "intake") {
-    const blocks: { type: string; [k: string]: unknown }[] = [];
     for (const it of items) {
       it.status = "processing";
       const kind = domain.itemKind(it);
       if (kind === "pdf") Object.assign(it, { status: "error", error: "PDFs cannot be read yet. Submit the text, or a photo of each page." });
-      else if (kind === "image") blocks.push({ type: "image", data: fs.readFileSync(domain.itemPath(it)).toString("base64"), mimeType: domain.IMAGE_TYPES[path.extname(it.filename).toLowerCase()] });
-      else {
+      else if (domain.isMedia(it)) {
+        try {
+          await media.prepare(it);
+          if (kind === "audio" && !it.media?.transcript.length) throw new Error("This recording has no transcript, and no speech-to-text route is configured.");
+          if (kind !== "audio" && !media.visionEnabled && !it.media?.transcript.length) throw new Error("Nothing can be read from this yet: there is no transcript and no vision model is configured.");
+        } catch (err) {
+          Object.assign(it, { status: "error", error: err instanceof Error ? err.message : String(err) });
+        }
+      } else {
         try {
           running.texts.set(it.id, domain.readText(it));
         } catch (err) {
@@ -376,8 +392,7 @@ async function runWithAgent(job: Job) {
     }
     const live = items.filter((i) => i.status === "processing");
     if (!live.length) return;
-    const text = intakePrompt(live, running.texts);
-    prompt = blocks.length ? [{ type: "text", text }, ...blocks] : text;
+    prompt = intakePrompt(live, running.texts);
   } else if (job.type === "assess") {
     running.focus = focusForNextCheck();
     if (running.focus) job.note = `Focused check: ${running.focus.join(", ")}`;
@@ -388,7 +403,12 @@ async function runWithAgent(job: Job) {
   let timer: NodeJS.Timeout | undefined;
   const result = await Promise.race([
     h.session().run(prompt as never),
-    new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("The agent did not finish in time.")), JOB_TIMEOUT_MS))),
+    // Time the host spends looking at frames for the agent does not count against the agent.
+    new Promise<never>((_, reject) => {
+      const started = Date.now();
+      const run = running!;
+      timer = setInterval(() => !run.lookingSince && Date.now() - started - run.lookedMs > JOB_TIMEOUT_MS && reject(new Error("The agent did not finish in time.")), 1000);
+    }),
   ])
     .catch(async (err) => {
       // The protocol has no cancel, so a stuck or broken run means a fresh harness next time.
@@ -468,7 +488,7 @@ const schemas = {
     summary: Short(1500),
     document_date: z.unknown().optional(),
     people: z.array(z.string().max(120)).max(40).default([]),
-    evidence: z.array(z.object({ clause: Clause, type: z.enum(["maintain", "retain"]), strength: z.enum(["strong", "weak"]), quote: Short(1200), why: Short(600) })).max(12),
+    evidence: z.array(z.object({ at: z.number().min(0).max(86_400).optional(), clause: Clause, type: z.enum(["maintain", "retain"]), strength: z.enum(["strong", "weak"]), quote: Short(1200), why: Short(600) })).max(12),
     gauges: z.array(z.object({ gauge_id: Short(40), type: z.string().max(80).optional(), last_calibrated: z.unknown().optional(), due: z.unknown().optional(), cert: z.string().max(80).nullish() })).max(200).default([]),
     flags: z.array(z.object({ severity: z.enum(["high", "medium", "low"]), clause: Clause, text: Short(600) })).max(12).default([]),
     not_applicable_hints: z.array(Clause).max(5).default([]),
@@ -489,6 +509,8 @@ const schemas = {
   }),
   propose_decision: z.object({ title: Short(240), body: Short(1500), clause: Clause, sources: z.array(z.string()).max(40), proposes_not_applicable: z.boolean().default(false) }),
   ask_employee: z.object({ to: Short(80), question: Short(500), why: Short(400), why_them: Short(400), confident: z.boolean().default(true), clause: Clause }),
+  look: z.object({ submission_id: Short(20), at_seconds: z.array(z.number().min(0).max(86_400)).max(12).default([]), question: Short(400) }),
+  recall_request: z.object({ id: Short(20), reason: Short(300) }),
   note_about_person: z.object({ person: Short(80), note: Short(300), source: Short(20), quote: Short(600) }),
   save_draft: z.object({ clause: Clause, title: Short(200), body: Short(12000) }),
 };
@@ -503,17 +525,61 @@ const needItems = (ids: string[]) => {
   if (unknown.length) refuse(`Unknown submission id${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}.`);
 };
 
-const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Running) => string } = {
+const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Running) => string | Promise<string> } = {
   get_submission(a) {
     const it = db.items.find((i) => i.id === a.id) ?? refuse(`Unknown submission id: ${a.id}.`);
-    if (domain.itemKind(it) !== "text") return `${it.id} is not text. Its filed summary: ${it.artifact?.summary ?? "not filed yet"}`;
-    return domain.readText(it);
+    if (domain.itemKind(it) === "pdf") return `${it.id} is a PDF and cannot be read yet. Its filed summary: ${it.artifact?.summary ?? "not filed yet"}`;
+    return domain.sourceText(it);
+  },
+
+  // The agent never receives pixels. The host cuts the frames, a vision model answers one question about them,
+  // and the answer is stored with the recording so people can see exactly what the agent was told.
+  async look(a, run) {
+    const it = db.items.find((i) => i.id === a.submission_id) ?? refuse(`Unknown submission id: ${a.submission_id}.`);
+    if (run.job.type === "intake" && !run.job.items.includes(it.id)) refuse(`${it.id} is not part of this job. This job covers: ${run.job.items.join(", ")}.`);
+    const kind = domain.itemKind(it);
+    if (kind !== "video" && kind !== "image") refuse(`${it.id} is ${kind === "audio" ? "audio only" : "not a recording or photo"}; there is nothing to look at.`);
+    if (run.looks >= policy.limits.looksPerJob) refuse(`Limit reached: at most ${policy.limits.looksPerJob} looks per job. Work with what you have seen.`);
+    const duration = it.media?.duration ?? 0;
+    const times = kind === "image" ? [0] : [...new Set(a.at_seconds.map((t) => Math.round(t * 10) / 10))].sort((x, y) => x - y);
+    if (!times.length) refuse(`Give the seconds to look at, between 0 and ${Math.floor(duration)}.`);
+    if (times.length > policy.limits.framesPerLook) refuse(`At most ${policy.limits.framesPerLook} moments per look.`);
+    const late = times.filter((t) => t > duration);
+    if (kind === "video" && late.length) refuse(`The recording is ${domain.clock(duration)} long (${Math.floor(duration)} seconds). Out of range: ${late.join(", ")}.`);
+    run.looks++;
+    const frames = [];
+    for (const t of times) frames.push({ label: domain.clock(t), at: t, file: await media.frame(it, t) });
+    run.lookingSince = Date.now();
+    const text = await media
+      .describe(frames, a.question)
+      .catch((err) => refuse(err instanceof Error ? err.message : String(err)))
+      .finally(() => {
+        run.lookedMs += Date.now() - run.lookingSince;
+        run.lookingSince = 0;
+      });
+    (it.media ??= { duration: 0, hasAudio: false, transcript: [], transcriptSource: "none", looks: [] }).looks.push({ at: times[0], question: a.question, text, job: run.job.id });
+    return text;
+  },
+
+  recall_request(a, run) {
+    const r = db.requests.find((x) => x.id === a.id) ?? refuse(`Unknown request id: ${a.id}.`);
+    if (r.status !== "open") refuse(`${r.id} is already ${r.status}; only open requests can be recalled.`);
+    if (run.recalls >= policy.limits.recallsPerJob) refuse(`Limit reached: at most ${policy.limits.recallsPerJob} recalls per check.`);
+    run.recalls++;
+    Object.assign(r, { status: "recalled", recallNote: a.reason, closedAt: new Date().toISOString() });
+    return `Request ${r.id} to ${r.to} recalled. They will no longer see it.`;
   },
 
   record_artifact(a, run) {
     if (!run.job.items.includes(a.submission_id)) refuse(`${a.submission_id} is not part of this job. This job covers: ${run.job.items.join(", ")}.`);
     const it = db.items.find((i) => i.id === a.submission_id)!;
-    const source = run.texts.get(it.id);
+    const isMedia = domain.isMedia(it);
+    // For a recording, what counts as "the source" grows as the agent looks, so it is read fresh here.
+    const source = isMedia ? domain.sourceText(it) : run.texts.get(it.id);
+    if (isMedia && domain.itemKind(it) !== "image") {
+      const noTime = a.evidence.filter((e) => e.at === undefined || e.at > (it.media?.duration ?? 0));
+      if (noTime.length) refuse(`Every piece of evidence from a recording needs "at": the second, within 0 to ${Math.floor(it.media?.duration ?? 0)}, where it is heard or seen.`);
+    }
     if (source !== undefined) {
       const bad = a.evidence.filter((e) => !domain.quoteFound(source, e.quote));
       if (bad.length) refuse(`These quotes were not found verbatim in ${it.id}; copy them exactly from the submission or drop the entry:\n${bad.map((e) => `- (${e.clause}) "${e.quote.slice(0, 160)}"`).join("\n")}`);
@@ -581,7 +647,7 @@ const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Runnin
     const person = activePeople().find((p) => p.name.toLowerCase() === a.person.toLowerCase()) ?? refuse(`"${a.person}" is not on the staff roster. Roster: ${rosterText()}.`);
     if (run.notes >= policy.limits.profileNotesPerJob) refuse(`Limit reached: at most ${policy.limits.profileNotesPerJob} profile notes per assessment.`);
     const it = db.items.find((i) => i.id === a.source) ?? refuse(`Unknown submission id: ${a.source}.`);
-    if (domain.itemKind(it) === "text" && !domain.quoteFound(domain.readText(it), a.quote)) refuse(`The quote was not found verbatim in ${it.id}. Copy it exactly or drop the note.`);
+    if (domain.itemKind(it) !== "pdf" && !domain.quoteFound(domain.sourceText(it), a.quote)) refuse(`The quote was not found verbatim in ${it.id}. Copy it exactly or drop the note.`);
     if (db.notes.some((n) => n.person === person.id && domain.slug(n.note) === domain.slug(a.note))) refuse("This note has already been suggested.");
     run.notes++;
     const id = nextId("note");
@@ -637,7 +703,7 @@ export function agentRouter() {
     res.json({ message: "ok" });
   }));
 
-  r.post("/:tool", scoped((req, res) => {
+  r.post("/:tool", scoped(async (req, res) => {
     const tool = req.params.tool as ToolName;
     const name = `stasis_${tool}`;
     const deny = (status: number, msg: string) => {
@@ -655,7 +721,8 @@ export function agentRouter() {
     const parsed = schemas[tool].safeParse(req.body);
     if (!parsed.success) return deny(400, `Invalid arguments for ${name}:\n${z.prettifyError(parsed.error)}`);
     try {
-      const message = (handlers[tool] as (a: unknown, run: Running) => string)(parsed.data, run);
+      const message = await (handlers[tool] as (a: unknown, run: Running) => string | Promise<string>)(parsed.data, run);
+      if (running !== run) return void res.status(409).json({ error: "The job ended while this call was running." });
       audit("call", tool === "get_submission" ? `Read ${(parsed.data as { id: string }).id}` : message.slice(0, 300), { job: run.job.id, tool: name });
       save();
       res.json({ message });

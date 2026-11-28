@@ -19,7 +19,12 @@ function copy(rel: string, from: string) {
   const p = path.join(vaultDir(), rel);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   try {
-    fs.copyFileSync(from, p);
+    // A hard link where possible: recordings are large and the vault is rebuilt often.
+    try {
+      fs.linkSync(from, p);
+    } catch {
+      fs.copyFileSync(from, p);
+    }
   } catch {
     /* the raw file is gone; the index still lists it */
   }
@@ -104,7 +109,7 @@ function build() {
   write(
     `4 Registers/Staff requests.md`,
     `# Staff requests\n\n` +
-      (db.requests.map((q) => `- ${q.id} [${q.clause}] to ${q.to}, ${day(q.createdAt)} — ${q.status.toUpperCase()}${q.answerItems.length ? ` (answered in ${q.answerItems.join(", ")})` : ""}\n  ${q.question}`).join("\n") || "No requests yet.") +
+      (db.requests.map((q) => `- ${q.id} [${q.clause}] to ${q.to}, ${day(q.createdAt)} — ${q.status.toUpperCase()}${q.answerItems.length ? ` (answered in ${q.answerItems.join(", ")})` : ""}${q.recallNote ? ` (withdrawn by the agent: ${q.recallNote})` : ""}\n  ${q.question}`).join("\n") || "No requests yet.") +
       "\n",
   );
 
@@ -117,7 +122,20 @@ function build() {
         .join("\n"),
   );
 
-  for (const it of db.items) copy(`5 Submissions/${it.id} ${safe(it.filename)}`, domain.itemPath(it));
+  for (const it of db.items) {
+    copy(`5 Submissions/${it.id} ${safe(it.filename)}`, domain.itemPath(it));
+    // A recording or photo also gets what was said and what the agent was told it shows, as text an auditor can read.
+    const m = it.media;
+    if (m && (m.transcript.length || m.looks.length))
+      write(
+        `5 Submissions/${it.id} ${safe(it.filename)}.transcript.md`,
+        `# ${it.id} ${it.filename}\n\nSubmitted by ${it.by}.${m.duration ? ` Length ${domain.clock(m.duration)}.` : ""}\n\n## Transcript\n\n` +
+          (m.transcript.map((s) => `- [${domain.clock(s.start)}] ${s.text}`).join("\n") || "None.") +
+          `\n\n## What the agent asked to see\n\n` +
+          (m.looks.map((l) => `### At ${domain.clock(l.at)}: ${l.question}\n\n${l.text}`).join("\n\n") || "Nothing.") +
+          "\n",
+      );
+  }
   write(`5 Submissions/index.md`, `# Submissions\n\n` + db.items.map((i) => `- ${i.id} ${i.filename} — ${i.by}, ${i.at}${i.artifact ? ` — ${i.artifact.title}` : ` (${i.status})`}`).join("\n") + "\n");
 }
 

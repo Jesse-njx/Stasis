@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "summary": "The Stasis agent can read submissions and file proposals. It cannot run commands, touch files, reach the network, approve anything, or delete anything.",
+  "summary": "The Stasis agent can read submissions, ask what is visible in a recording, and file proposals. It cannot run commands, touch files, reach the network, approve anything, or delete anything.",
   "allowedTools": [
     "stasis_get_submission",
     "stasis_record_artifact",
@@ -8,22 +8,28 @@
     "stasis_propose_decision",
     "stasis_ask_employee",
     "stasis_save_draft",
-    "stasis_note_about_person"
+    "stasis_note_about_person",
+    "stasis_look",
+    "stasis_recall_request"
   ],
   "jobs": {
     "intake": [
-      "stasis_record_artifact"
+      "stasis_record_artifact",
+      "stasis_look"
     ],
     "assess": [
       "stasis_get_submission",
       "stasis_set_assessments",
       "stasis_propose_decision",
       "stasis_ask_employee",
-      "stasis_note_about_person"
+      "stasis_note_about_person",
+      "stasis_look",
+      "stasis_recall_request"
     ],
     "draft": [
       "stasis_get_submission",
-      "stasis_save_draft"
+      "stasis_save_draft",
+      "stasis_look"
     ]
   },
   "limits": {
@@ -31,7 +37,10 @@
     "requestsPerJob": 6,
     "decisionsPerJob": 8,
     "openRequestsPerPerson": 3,
-    "profileNotesPerJob": 6
+    "profileNotesPerJob": 6,
+    "looksPerJob": 10,
+    "framesPerLook": 4,
+    "recallsPerJob": 6
   },
   "removedCapabilities": [
     "shell (bash, PowerShell, terminals, background jobs, subprocesses)",
@@ -46,6 +55,8 @@
     "deleting or editing a submission",
     "messaging anyone outside the staff roster",
     "editing a staff profile (it can only suggest a note for a person to accept)",
-    "seeing or naming another client's data; every job is bound to one client by the host"
+    "seeing or naming another client's data; every job is bound to one client by the host",
+    "receiving a video, audio or photo file; it can only read the transcript and ask the host what is visible at a moment it names",
+    "recalling or changing a decision card; it can only recall its own open questions to staff"
   ]
 }

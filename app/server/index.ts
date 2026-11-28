@@ -7,19 +7,112 @@ import multer from "multer";
 import * as agent from "./agent.ts";
 import { CLAUSES, GROUPS, clauseById } from "./clauses.ts";
 import * as domain from "./domain.ts";
-import { audit, createTenant, db, hasTenant, inTenant, listTenants, nextId, reset, ROOT, save, tenantId, tenantIds, tenantUploadDir, uploadDir } from "./store.ts";
-import type { Item, Person } from "./store.ts";
+import * as media from "./media.ts";
+import { audit, createTenant, db, flushAll, hasTenant, inTenant, nextId, reset, ROOT, save, sessions, tenantId, tenantIds, tenantUploadDir, uploadDir, users } from "./store.ts";
+import type { Item, Person, Segment, User } from "./store.ts";
 import * as vault from "./vault.ts";
 
 const app = express();
+app.set("trust proxy", "loopback"); // so a TLS-terminating proxy on this machine makes the session cookie Secure
 app.use("/agent", agent.agentRouter());
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(ROOT, "web")));
 
-// Everything a client owns lives under /api/t/<tenant>/. Each handler runs inside that tenant and can reach no other.
+const fail = (res: express.Response, status: number, err: unknown) => res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+// ---------------------------------------------------------------------------------------------
+// Sign-in. A session is a random token in an HttpOnly cookie; only its hash is stored.
+
+const COOKIE = "stasis_session";
+const DEMO_LOGIN = process.env.STASIS_DEMO_LOGIN === "1";
+const sessionToken = (req: express.Request) => (req.headers.cookie ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? "";
+const currentUser = (req: express.Request): User | null => (sessionToken(req) ? sessions.user(sessionToken(req)) : null);
+function signIn(req: express.Request, res: express.Response, user: User) {
+  const s = sessions.open(user.id);
+  res.setHeader("Set-Cookie", `${COOKIE}=${s.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${s.maxAgeSeconds}${req.secure ? "; Secure" : ""}`);
+  res.json({ tenant: user.tenantId });
+}
+// Slows down password guessing: a handful of failures per address and per account, then a wait.
+const failures = new Map<string, { n: number; until: number }>();
+const blocked = (key: string) => (failures.get(key)?.until ?? 0) > Date.now();
+function failed(key: string) {
+  const f = failures.get(key) ?? { n: 0, until: 0 };
+  f.n++;
+  if (f.n >= 5) Object.assign(f, { n: 0, until: Date.now() + 60_000 });
+  failures.set(key, f);
+}
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+app.get("/api/auth/me", (req, res) => {
+  const u = currentUser(req);
+  res.json({
+    user: u ? { tenant: u.tenantId, email: u.email } : null,
+    demo: DEMO_LOGIN && hasTenant("riverside") ? inTenant("riverside", () => (db.tenant.demo ? { client: db.tenant.name, people: db.people.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name, role: p.role })) } : null)) : null,
+  });
+});
+app.post("/api/auth/login", (req, res) => {
+  const email = clean(req.body?.email, 200);
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const keys = [`ip:${req.ip}`, `email:${email.toLowerCase()}`];
+  if (keys.some(blocked)) return fail(res, 429, "Too many attempts. Wait a minute and try again.");
+  const user = email && password ? users.check(email, password) : null;
+  if (!user) return void keys.forEach(failed), fail(res, 401, "Email or password is wrong.");
+  signIn(req, res, user);
+});
+app.post("/api/auth/logout", (req, res) => {
+  if (sessionToken(req)) sessions.close(sessionToken(req));
+  res.setHeader("Set-Cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.json({ ok: true });
+});
+// A new client signs itself up: the company, and the first person, who becomes its administrator.
+app.post("/api/auth/signup", (req, res) => {
+  const company = clean(req.body?.company, 80);
+  const name = clean(req.body?.name, 80);
+  const email = clean(req.body?.email, 200);
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!company || !name) return fail(res, 400, "Enter the company name and your name.");
+  if (!EMAIL.test(email)) return fail(res, 400, "Enter a valid email address.");
+  if (password.length < 10) return fail(res, 400, "Choose a password of at least 10 characters.");
+  if (users.emailTaken(email)) return fail(res, 400, "That email already has an account. Sign in instead.");
+  const t = createTenant(company, { name, role: clean(req.body?.role, 60) || "Owner" });
+  signIn(req, res, users.set(t.id, "P-001", email, password, true));
+});
+// Demo only (STASIS_DEMO_LOGIN=1): step into the demo client as one of its people, without a password.
+app.post("/api/auth/demo", (req, res) => {
+  if (!DEMO_LOGIN || !hasTenant("riverside") || !inTenant("riverside", () => db.tenant.demo)) return fail(res, 404, "Demo sign-in is off.");
+  const user = users.forPerson("riverside", clean(req.body?.person, 20));
+  if (!user) return fail(res, 404, "Unknown demo person.");
+  signIn(req, res, user);
+});
+app.post("/api/auth/password", (req, res) => {
+  const u = currentUser(req);
+  if (!u) return fail(res, 401, "Sign in first.");
+  const next = typeof req.body?.next === "string" ? req.body.next : "";
+  if (next.length < 10) return fail(res, 400, "Choose a password of at least 10 characters.");
+  if (u.hasPassword && !users.check(u.email, typeof req.body?.current === "string" ? req.body.current : "")) return fail(res, 401, "The current password is wrong.");
+  users.set(u.tenantId, u.personId, u.email, next, u.isAdmin);
+  signIn(req, res, u);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Everything a client owns lives under /api/t/<tenant>/. A request gets in only with a session that
+// belongs to that tenant; each handler then runs inside the tenant and can reach no other.
 const api = express.Router({ mergeParams: true });
 type TReq = express.Request<{ tenant: string; id?: string }>;
-api.use((req: TReq, res, next) => (hasTenant(req.params.tenant) ? next() : void res.status(404).json({ error: "Unknown client." })));
+type Me = { user: User; person: Person; name: string; label: string; canSign: boolean; isAdmin: boolean };
+api.use((req: TReq, res, next) => {
+  const user = currentUser(req);
+  if (!user) return void res.status(401).json({ error: "Sign in first." });
+  // The same answer whether the client does not exist or is someone else's.
+  if (user.tenantId !== req.params.tenant || !hasTenant(req.params.tenant)) return void res.status(403).json({ error: "You do not have access to this client." });
+  const person = inTenant(user.tenantId, () => db.people.find((p) => p.id === user.personId && p.active));
+  if (!person) return void res.status(403).json({ error: "This account is no longer on the roster." });
+  res.locals.me = { user, person, name: person.name, label: `${person.name} (${person.role})`, canSign: person.canSign, isAdmin: user.isAdmin } satisfies Me;
+  next();
+});
+const me = (res: express.Response) => res.locals.me as Me;
+const need = (res: express.Response, ok: boolean, what: string) => (ok ? true : (fail(res, 403, `Only ${what} can do this.`), false));
 const T =
   (fn: (req: TReq, res: express.Response) => unknown): express.RequestHandler<{ tenant: string; id?: string }> =>
   (req, res, next) => {
@@ -32,11 +125,9 @@ const T =
 
 const upload = multer({
   storage: multer.diskStorage({ destination: (req, _file, cb) => cb(null, tenantUploadDir((req as unknown as TReq).params.tenant)), filename: (_req, _file, cb) => cb(null, crypto.randomUUID()) }),
-  limits: { fileSize: 25 * 1024 * 1024, files: 100 },
+  limits: { fileSize: 600 * 1024 * 1024, files: 100 },
 });
 
-const who = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 80) : "Unknown");
-const fail = (res: express.Response, status: number, err: unknown) => res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
 
 function addItem(filename: string, stored: string, mime: string, size: number, by: string, requestId?: string): Item {
   const it: Item = { id: nextId("item"), filename, stored, mime, size, by, at: new Date().toISOString(), status: "queued", ...(requestId ? { requestId } : {}) };
@@ -54,7 +145,11 @@ const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ").repl
 
 api.get("/state", T((_req, res) => {
   const byClause = domain.evidenceByClause();
+  const m = me(res);
+  const logins = m.isAdmin ? users.byTenant(tenantId()) : [];
   res.json({
+    me: { personId: m.person.id, name: m.name, role: m.person.role, label: m.label, email: m.user.email, hasPassword: m.user.hasPassword, canSign: m.canSign, isAdmin: m.isAdmin },
+    routes: media.describeRoutes(),
     agent: {
       mode: agent.aiEnabled ? "dsh" : "offline",
       model: agent.aiEnabled ? agent.MODEL : null,
@@ -74,6 +169,7 @@ api.get("/state", T((_req, res) => {
       open: db.requests.filter((r) => r.to === p.name && r.status === "open").length,
       answered: db.requests.filter((r) => r.to === p.name && r.status === "answered").length,
       submitted: db.items.filter((i) => i.by === p.name).length,
+      login: logins.find((u) => u.personId === p.id)?.email ?? null,
     })),
     clauses: CLAUSES.map(({ kw, naHint, ...c }) => ({
       ...c,
@@ -94,10 +190,24 @@ api.get("/state", T((_req, res) => {
   });
 }));
 
+// What the in-page recorder sends along with a video: live captions with their times, and the length.
+function recorded(body: Record<string, unknown>): Item["media"] | undefined {
+  let transcript: Segment[] = [];
+  try {
+    const raw = JSON.parse(typeof body?.transcript === "string" ? body.transcript : "[]");
+    if (Array.isArray(raw)) transcript = raw.filter((s) => typeof s?.text === "string" && s.text.trim() && Number.isFinite(s.start)).slice(0, 2000).map((s) => ({ start: Math.max(0, Number(s.start)), end: Math.max(0, Number(s.end) || Number(s.start)), text: String(s.text).trim().slice(0, 1000) }));
+  } catch {
+    /* no captions */
+  }
+  const duration = Number(body?.duration) || 0;
+  return transcript.length || duration ? { duration, hasAudio: true, transcript, transcriptSource: transcript.length ? "recorder" : "none", looks: [] } : undefined;
+}
+
 api.post("/dump", upload.array("files"), T((req, res) => {
   const files = (req.files as Express.Multer.File[]) ?? [];
-  const by = who(req.body?.by);
-  for (const f of files) addItem(uploadName(f), f.filename, f.mimetype, f.size, by);
+  const by = me(res).name;
+  const rec = files.length === 1 ? recorded(req.body) : undefined;
+  for (const f of files) Object.assign(addItem(uploadName(f), f.filename, f.mimetype, f.size, by), rec && domain.isMedia({ filename: uploadName(f) }) ? { media: rec } : {});
   save();
   agent.queueSubmissions();
   res.json({ added: files.length });
@@ -106,7 +216,7 @@ api.post("/dump", upload.array("files"), T((req, res) => {
 api.post("/note", T((req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   if (!text) return fail(res, 400, "The note is empty.");
-  const by = who(req.body?.by);
+  const by = me(res).name;
   addText(`note ${stamp()} ${by.split(" ")[0].toLowerCase()}.txt`, text, by);
   save();
   agent.queueSubmissions();
@@ -118,12 +228,18 @@ api.post("/requests/:id/answer", upload.array("files"), T((req, res) => {
   const r = db.requests.find((x) => x.id === req.params.id);
   if (!r) return fail(res, 404, "Unknown request.");
   if (r.status !== "open") return fail(res, 400, "This request is already closed.");
-  const by = who(req.body?.by);
+  const by = me(res).name;
+  if (!need(res, r.to === by || me(res).isAdmin, `${r.to} or an administrator`)) return;
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const files = (req.files as Express.Multer.File[]) ?? [];
   if (!text && !files.length) return fail(res, 400, "Add a sentence or a file.");
   if (text) r.answerItems.push(addText(`answer ${r.id} ${stamp()}.txt`, `Question from Stasis to ${r.to} (clause ${r.clause}): ${r.question}\n\nAnswer from ${by}:\n${text}`, by, r.id).id);
-  for (const f of files) r.answerItems.push(addItem(uploadName(f), f.filename, f.mimetype, f.size, by, r.id).id);
+  const rec = files.length === 1 ? recorded(req.body) : undefined;
+  for (const f of files) {
+    const it = addItem(uploadName(f), f.filename, f.mimetype, f.size, by, r.id);
+    if (rec && domain.isMedia(it)) it.media = rec;
+    r.answerItems.push(it.id);
+  }
   r.status = "answered";
   r.closedAt = new Date().toISOString();
   save();
@@ -134,10 +250,11 @@ api.post("/requests/:id/answer", upload.array("files"), T((req, res) => {
 api.post("/requests/:id/dismiss", T((req, res) => {
   const r = db.requests.find((x) => x.id === req.params.id);
   if (!r || r.status !== "open") return fail(res, 400, "This request is not open.");
+  if (!need(res, r.to === me(res).name || me(res).isAdmin, `${r.to} or an administrator`)) return;
   r.status = "dismissed";
   r.dismissNote = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 300) : "";
   r.closedAt = new Date().toISOString();
-  audit("rule", `${who(req.body?.by)} declined ${r.id}${r.dismissNote ? `: ${r.dismissNote}` : ""}`);
+  audit("rule", `${me(res).label} declined ${r.id}${r.dismissNote ? `: ${r.dismissNote}` : ""}`);
   // The next check sees the decline and can pick someone else from the profiles.
   agent.touch(r.clause);
   agent.enqueue("assess");
@@ -146,6 +263,7 @@ api.post("/requests/:id/dismiss", T((req, res) => {
 
 api.post("/demo", T((_req, res) => {
   if (!db.tenant.demo) return fail(res, 400, "The demo dump belongs to the demo client only.");
+  if (!need(res, me(res).isAdmin, "an administrator")) return;
   const dir = path.join(ROOT, "demo-data");
   const manifest: Record<string, string> = JSON.parse(fs.readFileSync(path.join(dir, "_submitters.json"), "utf8"));
   const have = new Set(db.items.map((i) => i.filename));
@@ -161,6 +279,7 @@ api.post("/demo", T((_req, res) => {
 }));
 
 api.post("/reset", T(async (_req, res) => {
+  if (!need(res, me(res).isAdmin, "an administrator")) return;
   if (agent.agent.currentTenant === tenantId()) await agent.stopHarness();
   reset();
   vault.rebuildVault();
@@ -181,12 +300,12 @@ api.post("/items/:id/retry", T((req, res) => {
   res.json({ ok: true });
 }));
 
-// Raw submissions are untrusted. Only images and PDFs are served as themselves; everything else is plain text.
+// Raw submissions are untrusted. Images, recordings and PDFs are served as themselves; everything else is plain text.
 function sendRaw(res: express.Response, file: string, name: string) {
   const ext = path.extname(name).toLowerCase();
-  const type = ext === ".pdf" ? "application/pdf" : domain.IMAGE_TYPES[ext] ?? "text/plain; charset=utf-8";
-  res.set({ "Content-Type": type, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Content-Disposition": "inline" });
-  fs.createReadStream(file).pipe(res);
+  const type = ext === ".pdf" ? "application/pdf" : domain.IMAGE_TYPES[ext] ?? domain.VIDEO_TYPES[ext] ?? domain.AUDIO_TYPES[ext] ?? "text/plain; charset=utf-8";
+  // sendFile answers Range requests, which a video player needs to seek.
+  res.sendFile(file, { dotfiles: "allow", headers: { "Content-Type": type, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Content-Disposition": "inline" } });
 }
 api.get("/items/:id/raw", T((req, res) => {
   const it = db.items.find((i) => i.id === req.params.id);
@@ -211,7 +330,8 @@ api.post("/decisions/:id", T((req, res) => {
   const action = req.body?.action;
   if (action !== "approve" && action !== "reject") return fail(res, 400, "Action must be approve or reject.");
   try {
-    const d = domain.decide(req.params.id, action, who(req.body?.by));
+    if (!need(res, me(res).canSign, "someone with signing rights")) return;
+    const d = domain.decide(req.params.id!, action, me(res).label);
     agent.touch(d.clause);
     if (d.effect.type !== "none") agent.enqueue("assess");
     else vault.rebuildVault();
@@ -222,24 +342,27 @@ api.post("/decisions/:id", T((req, res) => {
 }));
 
 // Staff profiles. Only people edit them; the agent reads them and can only suggest notes.
-const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 function profileFrom(body: Record<string, unknown>): Omit<Person, "id" | "active"> {
   const knows = Array.isArray(body?.knows) ? body.knows : String(body?.knows ?? "").split(/[\n,;]/);
-  return { name: clean(body?.name, 80), role: clean(body?.role, 60), does: clean(body?.does, 800), knows: knows.map((k) => clean(k, 120)).filter(Boolean).slice(0, 20), reach: clean(body?.reach, 200) };
+  return { name: clean(body?.name, 80), role: clean(body?.role, 60), does: clean(body?.does, 800), knows: knows.map((k) => clean(k, 120)).filter(Boolean).slice(0, 20), reach: clean(body?.reach, 200), canSign: body?.canSign === true };
 }
 api.post("/people", T((req, res) => {
+  if (!need(res, me(res).isAdmin, "an administrator")) return;
   const p = profileFrom(req.body);
   if (!p.name || !p.role) return fail(res, 400, "A profile needs a name and a role.");
   if (db.people.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) return fail(res, 400, "Someone with that name is already on the roster.");
   const person: Person = { id: nextId("person"), ...p, active: true };
   db.people.push(person);
-  audit("rule", `${who(req.body?.by)} added ${person.name} to the roster`);
+  audit("rule", `${me(res).label} added ${person.name} to the roster`);
   res.json(person);
 }));
 api.post("/people/:id", T((req, res) => {
+  if (!need(res, me(res).isAdmin, "an administrator")) return;
   const person = db.people.find((x) => x.id === req.params.id);
   if (!person) return fail(res, 404, "Unknown person.");
   const p = profileFrom(req.body);
+  if (person.id === me(res).person.id && (req.body?.active === false || !p.canSign)) p.canSign = person.canSign;
+  if (person.id === me(res).person.id && req.body?.active === false) return fail(res, 400, "You cannot remove yourself from the roster.");
   if (!p.name || !p.role) return fail(res, 400, "A profile needs a name and a role.");
   if (db.people.some((x) => x !== person && x.name.toLowerCase() === p.name.toLowerCase())) return fail(res, 400, "Someone with that name is already on the roster.");
   if (p.name !== person.name) {
@@ -247,18 +370,54 @@ api.post("/people/:id", T((req, res) => {
     for (const i of db.items) if (i.by === person.name) i.by = p.name;
   }
   Object.assign(person, p, { active: req.body?.active !== false });
-  audit("rule", `${who(req.body?.by)} updated the profile of ${person.name}${person.active ? "" : " (no longer on the roster)"}`);
+  if (!person.active) users.remove(tenantId(), person.id);
+  audit("rule", `${me(res).label} updated the profile of ${person.name}${person.active ? "" : " (no longer on the roster; their login is closed)"}`);
   res.json(person);
+}));
+// Gives a person a login, or resets it. The temporary password is shown to the administrator once and stored only as a hash.
+api.post("/people/:id/login", T((req, res) => {
+  if (!need(res, me(res).isAdmin, "an administrator")) return;
+  const person = db.people.find((x) => x.id === req.params.id && x.active);
+  if (!person) return fail(res, 404, "Unknown person.");
+  const email = clean(req.body?.email, 200);
+  if (!EMAIL.test(email)) return fail(res, 400, "Enter a valid email address.");
+  if (users.emailTaken(email, { tenant: tenantId(), personId: person.id })) return fail(res, 400, "That email already has an account.");
+  const password = crypto.randomBytes(9).toString("base64url");
+  const existing = users.forPerson(tenantId(), person.id);
+  users.set(tenantId(), person.id, email, password, existing?.isAdmin ?? false);
+  audit("rule", `${me(res).label} ${existing ? "reset" : "created"} the login of ${person.name}`);
+  res.json({ email, password });
 }));
 api.post("/notes/:id", T((req, res) => {
   const n = db.notes.find((x) => x.id === req.params.id);
   const action = req.body?.action;
+  if (!need(res, me(res).isAdmin || me(res).canSign, "an administrator")) return;
   if (!n || n.status !== "suggested") return fail(res, 400, "This note is not waiting for a decision.");
   if (action !== "accept" && action !== "reject") return fail(res, 400, "Action must be accept or reject.");
   n.status = action === "accept" ? "accepted" : "rejected";
-  n.decidedBy = who(req.body?.by);
+  n.decidedBy = me(res).label;
   audit("rule", `${n.decidedBy} ${n.status} profile note ${n.id}`);
   res.json(n);
+}));
+
+api.post("/decisions/:id/undo", T((req, res) => {
+  if (!need(res, me(res).canSign, "someone with signing rights")) return;
+  try {
+    const d = domain.undo(req.params.id!, me(res).label);
+    agent.touch(d.clause);
+    agent.enqueue("assess");
+    res.json(d);
+  } catch (err) {
+    fail(res, 400, err);
+  }
+}));
+
+// One frame of a recording, for the people looking at what the agent cited.
+api.get("/items/:id/frame", T(async (req, res) => {
+  const it = db.items.find((i) => i.id === req.params.id);
+  if (!it || domain.itemKind(it) !== "video") return void res.status(404).send("Not a video.");
+  const at = Math.min(Math.max(0, Number(req.query.at) || 0), it.media?.duration ?? 0);
+  res.sendFile(await media.frame(it, at), { dotfiles: "allow", headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" } });
 }));
 
 api.get("/audit-pack.md", T((_req, res) => {
@@ -274,13 +433,6 @@ api.get("/audit-pack.md", T((_req, res) => {
   res.send(out.join("\n\n---\n\n") || "Nothing has been dumped yet.\n");
 }));
 
-app.get("/api/tenants", (_req, res) => res.json({ tenants: listTenants() }));
-app.post("/api/tenants", (req, res) => {
-  const name = clean(req.body?.name, 80);
-  const owner = clean(req.body?.owner, 80);
-  if (!name || !owner) return fail(res, 400, "A client needs a company name and the name of its owner or quality lead.");
-  res.json(createTenant(name, { name: owner, role: clean(req.body?.role, 60) || "Owner" }));
-});
 app.use("/api/t/:tenant", api);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -303,4 +455,8 @@ setInterval(() => {
     });
 }, 60 * 60 * 1000).unref();
 
-for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void agent.stopHarness().finally(() => process.exit(0)));
+for (const sig of ["SIGINT", "SIGTERM"] as const)
+  process.on(sig, () => {
+    flushAll();
+    void agent.stopHarness().finally(() => process.exit(0));
+  });

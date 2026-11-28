@@ -7,35 +7,80 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="top">
+    <header class="top" id="top" hidden>
       <div class="brand">
         <span class="mark">STASIS</span>
-        <span class="tag">Don't organize. Just dump.</span>
+        <span class="tag" id="client-name">Don't organize. Just dump.</span>
       </div>
       <nav id="nav" class="nav" aria-label="Sections"></nav>
       <div class="top-right">
-        <label class="who">Client <select id="tenant"></select></label>
-        <button id="new-client" class="btn small" data-act="new-client">New client</button>
         <span id="mode" class="mode"></span>
-        <label class="who">Acting as <select id="who"></select></label>
+        <button class="btn ghost" data-act="account" id="me"></button>
+        <button class="btn small" data-act="sign-out">Sign out</button>
       </div>
     </header>
-    <main id="view" class="view"></main>
+    <main id="view" class="view" hidden></main>
+
+    <main id="auth" class="auth" hidden>
+      <div class="auth-card">
+        <span class="mark">STASIS</span>
+        <p class="tag">Don't organize. Just dump.</p>
+        <div class="seg" role="tablist">
+          <button class="on" data-act="auth-tab" data-tab="in">Sign in</button>
+          <button data-act="auth-tab" data-tab="up">New client</button>
+        </div>
+        <form id="form-in" class="form one">
+          <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+          <button class="btn primary">Sign in</button>
+        </form>
+        <form id="form-up" class="form one" hidden>
+          <label>Company name<input name="company" placeholder="e.g. Acme Tooling Ltd" required /></label>
+          <label>Your name<input name="name" autocomplete="name" required /></label>
+          <label>Your role<input name="role" placeholder="Owner" /></label>
+          <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+          <label>Password <span class="meta">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" minlength="10" required /></label>
+          <button class="btn primary">Create client and sign in</button>
+          <p class="meta">You become the administrator of a new, empty client. Nothing is shared between clients.</p>
+        </form>
+        <p id="auth-error" class="err" role="alert"></p>
+        <div id="demo-login" hidden></div>
+      </div>
+    </main>
 
     <aside id="drawer" class="drawer" hidden><div class="drawer-inner" id="drawer-inner"></div></aside>
     <div id="scrim" class="scrim" hidden></div>
-    <dialog id="client-dialog" class="dialog">
-      <h2>New client</h2>
-      <p class="meta">Each client gets its own submissions, staff roster and vault. Nothing is shared between clients.</p>
-      <div class="form">
-        <label class="wide">Company name<input id="client-name" placeholder="e.g. Acme Tooling Ltd" /></label>
-        <label>Owner or quality lead<input id="client-owner" placeholder="First and last name" /></label>
-        <label>Their role<input id="client-role" placeholder="Owner" /></label>
-      </div>
-      <footer><button class="btn primary" data-act="client-create">Create client</button><button class="btn" data-act="client-cancel">Cancel</button></footer>
+
+    <dialog id="rec" class="dialog wide">
+      <h2 id="rec-title">Record a video</h2>
+      <p class="meta">Walk around and talk, as if you were on a call showing someone the shop. Hold labels, tags and paperwork steady for a second so they can be read.</p>
+      <video id="rec-video" playsinline muted></video>
+      <p id="rec-status" class="meta"></p>
+      <div id="rec-captions" class="captions" data-scroll="captions"></div>
+      <footer>
+        <button class="btn primary" data-act="rec-start" id="rec-start">Start recording</button>
+        <button class="btn danger" data-act="rec-stop" id="rec-stop" hidden>Stop</button>
+        <button class="btn primary" data-act="rec-send" id="rec-send" hidden>Send recording</button>
+        <button class="btn" data-act="rec-again" id="rec-again" hidden>Record again</button>
+        <button class="btn ghost" data-act="rec-close">Cancel</button>
+      </footer>
     </dialog>
+
+    <dialog id="viewer" class="dialog wide"><div id="viewer-inner"></div></dialog>
+
+    <dialog id="account" class="dialog">
+      <h2>Your account</h2>
+      <p class="meta" id="account-who"></p>
+      <form id="form-pw" class="form one">
+        <label id="pw-current">Current password<input name="current" type="password" autocomplete="current-password" /></label>
+        <label>New password <span class="meta">at least 10 characters</span><input name="next" type="password" autocomplete="new-password" minlength="10" required /></label>
+        <footer><button class="btn primary">Change password</button><button type="button" class="btn" data-act="account-close">Close</button></footer>
+      </form>
+    </dialog>
+
     <div id="toast" class="toast" hidden></div>
     <input id="file" type="file" multiple hidden />
+    <input id="camera" type="file" accept="video/*" capture="environment" hidden />
     <script type="module" src="app.js"></script>
   </body>
 </html>
