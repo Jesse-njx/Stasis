@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Stasis · ISO 9001 readiness from the mess you already have</title>
+    <meta name="description" content="Staff dump chats, photos, spreadsheets and voice notes. A boxed-in agent maps them to ISO 9001 clauses and asks the right person for what is missing." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400..600&display=swap" />
+    <link rel="stylesheet" href="landing.css" />
+    <script>document.documentElement.classList.add("js");</script>
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href="/" aria-label="Stasis home"><span class="wordmark">STASIS</span><span class="brand-tag">ISO 9001 audit preparation</span></a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#product">Product</a><a href="#workflow">Workflow</a><a href="#portals">Portals</a><a href="#trust">Trust</a>
+      </nav>
+      <div class="nav-cta">
+        <a class="btn ghost hide-sm" href="/app">Sign in</a>
+        <a class="btn primary" href="/app">Explore live demo</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow reveal" style="--d: 0"><span class="dot"></span>ISO 9001 audit preparation</p>
+          <h1 class="reveal" style="--d: 1">Audit-ready from the mess you already have.</h1>
+          <p class="lede reveal" style="--d: 2">Staff dump chats, photos, spreadsheets and voice notes. A boxed-in agent maps them to the clauses an auditor checks, and asks the right person for what's missing.</p>
+          <div class="ctas reveal" style="--d: 3">
+            <a class="btn primary lg" href="/app">Explore live demo <span aria-hidden="true">↗</span></a>
+            <a class="btn outline lg" href="#workflow">How it works <span aria-hidden="true">↓</span></a>
+          </div>
+          <ul class="trust-chips reveal" style="--d: 4">
+            <li>Every quote checked word for word</li>
+            <li>Hard rules override the model</li>
+            <li>Only people sign</li>
+          </ul>
+        </div>
+
+        <!-- Signature visual: a dumped file being read, filed and checked. Pure HTML/CSS. -->
+        <div class="scan reveal" style="--d: 2" aria-label="Illustration: a calibration certificate being filed under clause 7.1.5">
+          <div class="scan-grid" aria-hidden="true"></div>
+          <div class="scan-head mono"><span>Evidence scan</span><span>E-001 → 7.1.5</span></div>
+          <div class="stack" aria-hidden="true">
+            <div class="sheet s3"><i></i><i></i><i></i></div>
+            <div class="sheet s2"><i></i><i></i><i></i><i></i></div>
+            <div class="sheet s1">
+              <div class="cert-top"><b>Calibration certificate</b><span class="mono">LAB-77812</span></div>
+              <div class="cert-rows mono">
+                <span>Gauge</span><span>MIC-03 · Micrometer</span>
+                <span>Calibrated</span><span>2026-01-15</span>
+                <span>Due</span><span>2027-01-15</span>
+                <span>Result</span><span>Pass</span>
+              </div>
+              <div class="seal">✓</div>
+              <div class="scanline"></div>
+            </div>
+          </div>
+          <div class="chip chip-a"><span class="chip-k mono">E-001 · gauges NEW (2).csv</span><span>Filed under <b>7.1.5</b> · quote verified</span></div>
+          <div class="chip chip-b"><span class="chip-k mono warn">⚠ CAL-07 overdue</span><span>Held at Partial by a host rule</span></div>
+          <div class="scan-foot mono"><span>Dump</span><span>/</span><span>Map</span><span>/</span><span>Chase</span><span>/</span><span>Sign</span></div>
+        </div>
+      </section>
+
+      <section id="product" class="preview-wrap">
+        <a class="frame rise" href="/app" aria-label="Open the live demo: Riverside Precision Machining readiness dashboard">
+          <div class="frame-bar">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="url mono">stasis / readiness</span>
+            <span class="open mono">Open demo ↗</span>
+          </div>
+          <div class="pv">
+            <aside class="pv-side" aria-hidden="true">
+              <b class="mono">STASIS</b>
+              <span class="pv-client">Riverside Precision Machining <em>demo client</em></span>
+              <span class="pv-nav on">Readiness</span><span class="pv-nav">Inbox</span><span class="pv-nav">Decisions <i>2</i></span><span class="pv-nav">People</span><span class="pv-nav">Vault</span><span class="pv-nav">Agent</span>
+            </aside>
+            <div class="pv-main">
+              <div class="pv-head"><span class="mono">ISO 9001:2015 · Audit readiness</span><b>Riverside Precision Machining</b></div>
+              <div class="pv-body">
+                <div class="pv-left">
+                  <div class="pv-stats">
+                    <span class="covered"><b>7</b>Covered</span><span class="partial"><b>8</b>Partial</span><span class="gap"><b>7</b>Gaps</span><span class="na"><b>0</b>N/A</span>
+                  </div>
+                  <div class="pv-alert"><span class="mono">CAL-07</span> Caliper overdue <b data-overdue-since="2026-09-10">since Sep 10</b></div>
+                  <ul class="pv-rows">
+                    <li class="partial"><span class="mono">7.1.5</span>Measuring equipment<em>5 sources</em></li>
+                    <li class="covered"><span class="mono">8.4</span>Suppliers<em>7 sources</em></li>
+                    <li class="gap"><span class="mono">5.2</span>Quality policy<em>0 sources</em></li>
+                    <li class="gap"><span class="mono">9.2</span>Internal audit<em>0 sources</em></li>
+                  </ul>
+                </div>
+                <div class="pv-center"><svg class="pv-ring" viewBox="0 0 200 200" aria-hidden="true"><path class="g" d="M100.9 34.0A66 66 0 0 1 134.9 44.0L124.3 61.0A46 46 0 0 0 100.6 54.0Z"/><path class="g" d="M136.5 45.0A66 66 0 0 1 159.6 71.7L141.6 80.3A46 46 0 0 0 125.4 61.7Z"/><path class="g" d="M160.4 73.4A66 66 0 0 1 165.5 108.5L145.6 105.9A46 46 0 0 0 142.1 81.5Z"/><path class="g" d="M165.2 110.3A66 66 0 0 1 100.9 166.0L100.6 146.0A46 46 0 0 0 145.4 107.2Z"/><path class="g" d="M99.1 166.0A66 66 0 0 1 39.6 73.4L57.9 81.5A46 46 0 0 0 99.4 146.0Z"/><path class="g" d="M40.4 71.7A66 66 0 0 1 80.5 36.9L86.4 56.0A46 46 0 0 0 58.4 80.3Z"/><path class="g" d="M82.3 36.4A66 66 0 0 1 99.1 34.0L99.4 54.0A46 46 0 0 0 87.7 55.7Z"/><path class="partial" d="M101.3 8.0A92 92 0 0 1 124.7 11.4L118.8 32.6A70 70 0 0 0 101.0 30.0Z"/><path class="gap" d="M127.2 12.1A92 92 0 0 1 148.7 21.9L137.0 40.6A70 70 0 0 0 120.7 33.1Z"/><path class="gap" d="M150.8 23.3A92 92 0 0 1 168.7 38.8L152.3 53.4A70 70 0 0 0 138.7 41.6Z"/><path class="partial" d="M170.4 40.7A92 92 0 0 1 183.1 60.6L163.3 70.0A70 70 0 0 0 153.5 54.9Z"/><path class="gap" d="M184.2 63.0A92 92 0 0 1 190.9 85.6L169.1 89.1A70 70 0 0 0 164.1 71.8Z"/><path class="partial" d="M191.2 88.2A92 92 0 0 1 191.2 111.8L169.4 109.0A70 70 0 0 0 169.4 91.0Z"/><path class="covered" d="M190.9 114.4A92 92 0 0 1 184.2 137.0L164.1 128.2A70 70 0 0 0 169.1 110.9Z"/><path class="partial" d="M183.1 139.4A92 92 0 0 1 170.4 159.3L153.5 145.1A70 70 0 0 0 163.3 130.0Z"/><path class="partial" d="M168.7 161.2A92 92 0 0 1 150.8 176.7L138.7 158.4A70 70 0 0 0 152.3 146.6Z"/><path class="gap" d="M148.7 178.1A92 92 0 0 1 127.2 187.9L120.7 166.9A70 70 0 0 0 137.0 159.4Z"/><path class="partial" d="M124.7 188.6A92 92 0 0 1 101.3 192.0L101.0 170.0A70 70 0 0 0 118.8 167.4Z"/><path class="covered" d="M98.7 192.0A92 92 0 0 1 75.3 188.6L81.2 167.4A70 70 0 0 0 99.0 170.0Z"/><path class="gap" d="M72.8 187.9A92 92 0 0 1 51.3 178.1L63.0 159.4A70 70 0 0 0 79.3 166.9Z"/><path class="covered" d="M49.2 176.7A92 92 0 0 1 31.3 161.2L47.7 146.6A70 70 0 0 0 61.3 158.4Z"/><path class="covered" d="M29.6 159.3A92 92 0 0 1 16.9 139.4L36.7 130.0A70 70 0 0 0 46.5 145.1Z"/><path class="covered" d="M15.8 137.0A92 92 0 0 1 9.1 114.4L30.9 110.9A70 70 0 0 0 35.9 128.2Z"/><path class="covered" d="M8.8 111.8A92 92 0 0 1 8.8 88.2L30.6 91.0A70 70 0 0 0 30.6 109.0Z"/><path class="covered" d="M9.1 85.6A92 92 0 0 1 15.8 63.0L35.9 71.8A70 70 0 0 0 30.9 89.1Z"/><path class="partial" d="M16.9 60.6A92 92 0 0 1 29.6 40.7L46.5 54.9A70 70 0 0 0 36.7 70.0Z"/><path class="gap" d="M31.3 38.8A92 92 0 0 1 49.2 23.3L61.3 41.6A70 70 0 0 0 47.7 53.4Z"/><path class="gap" d="M51.3 21.9A92 92 0 0 1 72.8 12.1L79.3 33.1A70 70 0 0 0 63.0 40.6Z"/><path class="partial" d="M75.3 11.4A92 92 0 0 1 98.7 8.0L99.0 30.0A70 70 0 0 0 81.2 32.6Z"/><text x="100" y="106" class="pct">50%</text><text x="100" y="120" class="sub">AUDIT READY</text></svg></div>
+              </div>
+            </div>
+          </div>
+        </a>
+        <p class="caption mono">The real demo state: 14 messy files, 22 clauses, 50% ready, one overdue gauge caught.</p>
+      </section>
+
+      <section id="workflow" class="section">
+        <p class="eyebrow"><span class="dot"></span>The workflow</p>
+        <h2>Nobody files. Everything is traceable.</h2>
+        <ol class="flow">
+          <li class="step rise" style="--d: 0"><span class="num mono">01</span><h3>Dump</h3><p>Anything, unsorted: WhatsApp exports, voice memos, whiteboard photos, broken spreadsheets.</p></li>
+          <li class="step rise" style="--d: 1"><span class="num mono">02</span><h3>Map</h3><p>Evidence pinned to ISO 9001 clauses 4–10, every claim a verbatim quote the host verifies.</p></li>
+          <li class="step rise" style="--d: 2"><span class="num mono">03</span><h3>Chase</h3><p>Gaps routed as questions to the one employee who would know.</p></li>
+          <li class="step rise" style="--d: 3"><span class="num mono">04</span><h3>Sign</h3><p>Drafts and decisions wait for a human signature. The agent cannot approve anything.</p></li>
+        </ol>
+      </section>
+
+      <section id="portals" class="section">
+        <p class="eyebrow"><span class="dot"></span>Demo portals</p>
+        <h2>See it from each seat.</h2>
+        <div class="portals">
+          <a class="portal rise" style="--d: 0" href="/app"><span class="role mono">Owner · Client</span><h3>Dave Chen</h3><p>Readiness map, sign-offs, the audit pack.</p><span class="go mono">Enter as Dave →</span></a>
+          <a class="portal rise" style="--d: 1" href="/app"><span class="role mono">Supervisor · Worker</span><h3>Maria Lopez</h3><p>The agent's questions, answered from the floor in a sentence.</p><span class="go mono">Enter as Maria →</span></a>
+          <a class="portal rise" style="--d: 2" href="/app#/vault"><span class="role mono">Auditor view</span><h3>The Vault</h3><p>Every document, quote and decision, traceable to its source.</p><span class="go mono">Open the demo →</span></a>
+        </div>
+        <p class="note">The demo opens on its sign-in page; pick a person there with one click, no password.</p>
+      </section>
+
+      <section id="trust" class="section">
+        <p class="eyebrow"><span class="dot"></span>Trust</p>
+        <h2>The model proposes. The host decides. People sign.</h2>
+        <div class="trust">
+          <div class="rise" style="--d: 0"><h3 class="mono">Quotes, verified</h3><p>The host checks every quote word for word against the file it cites, and refuses the filing if it isn't there.</p></div>
+          <div class="rise" style="--d: 1"><h3 class="mono">Rules over models</h3><p>An overdue gauge holds clause 7.1.5 at Partial, whatever the model proposed.</p></div>
+          <div class="rise" style="--d: 2"><h3 class="mono">Every action logged</h3><p>Each job, tool call, refusal and rule is on the Agent page's audit log, inside the app.</p></div>
+        </div>
+      </section>
+
+      <section class="final">
+        <h2>Don't organize. Just dump.</h2>
+        <a class="btn primary lg" href="/app">Explore live demo <span aria-hidden="true">↗</span></a>
+      </section>
+    </main>
+
+    <footer class="foot mono">
+      <span class="wordmark">STASIS</span>
+      <span>Built for K-DUB Hacks · Track 3 — Audit-Ready, Faster</span>
+      <span>Demo client: Riverside Precision Machining (fictional)</span>
+    </footer>
+    <script src="landing.js" defer></script>
+  </body>
+</html>

@@ -870,3 +870,7 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
   .left-col .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sankey .sk-node text { font-size: 13px; }
 }
+
+.back-home { position: absolute; top: var(--s5); left: clamp(32px, 6vw, 96px); font: 500 var(--fs-label) var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
+.back-home:hover { color: var(--text); }
+@media (max-width: 1023px) { .back-home { position: static; margin-bottom: var(--s2); } }
