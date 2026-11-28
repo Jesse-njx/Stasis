@@ -7,18 +7,19 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="top" id="top" hidden>
-      <div class="brand">
+    <aside class="top sidebar" id="top" hidden>
+      <div class="side-brand">
         <span class="mark">STASIS</span>
-        <span class="tag" id="client-name">Don't organize. Just dump.</span>
+        <span class="tag">Don't organize. Just dump.</span>
       </div>
+      <div class="side-client"><span class="side-label">Client</span><span id="client-name"></span></div>
       <nav id="nav" class="nav" aria-label="Sections"></nav>
-      <div class="top-right">
+      <div class="side-foot">
         <span id="mode" class="mode"></span>
-        <button class="btn ghost" data-act="account" id="me"></button>
-        <button class="btn small" data-act="sign-out">Sign out</button>
+        <button class="who-btn" data-act="account" id="me" title="Your account"></button>
+        <button class="btn small signout" data-act="sign-out">Sign out</button>
       </div>
-    </header>
+    </aside>
     <main id="view" class="view" hidden></main>
 
     <main id="auth" class="auth" hidden>

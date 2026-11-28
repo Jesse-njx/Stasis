@@ -42,6 +42,17 @@ export function toast(msg) {
   toastTimer = setTimeout(() => (t.hidden = true), 4000);
 }
 
+// Small line icons for the sidebar. Decorative only; every label is also text.
+const icon = (d) => `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  map: icon('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8h-8z"/>'),
+  inbox: icon('<path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13h4l1.5 2h5L16 13h4"/>'),
+  decisions: icon('<path d="M5 12.5l4 4L19 7"/>'),
+  people: icon('<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 14.5A5.5 5.5 0 0 1 20.5 19"/>'),
+  vault: icon('<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>'),
+  agent: icon('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>'),
+};
+
 const route = () => (location.hash.replace(/^#\/?/, "") || "map").split("/")[0];
 
 export async function refresh(force) {
@@ -74,7 +85,7 @@ function render() {
   $("top").hidden = $("view").hidden = false;
   $("auth").hidden = true;
   $("client-name").textContent = s.tenant.name;
-  $("me").textContent = `${s.me.name} · ${s.me.role}`;
+  $("me").innerHTML = `<span class="who-avatar" aria-hidden="true">${esc(s.me.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><span class="who-text"><b>${esc(s.me.name)}</b><span>${esc(s.me.role)}</span></span>`;
 
   const m = $("mode");
   const a = s.agent;
@@ -86,14 +97,16 @@ function render() {
   const mine = s.requests.filter((r) => r.status === "open" && r.to === s.me.name).length;
   const pending = s.decisions.filter((d) => d.status === "pending").length;
   const tabs = [
-    ["map", "Readiness", ""],
-    ["inbox", "Inbox", mine],
-    ["decisions", "Decisions", pending],
-    ["people", "People", s.notes.filter((n) => n.status === "suggested").length],
-    ["vault", "Vault", ""],
-    ["agent", "Agent", a.status === "locked" ? "!" : ""],
+    ["map", "Readiness", "", ""],
+    ["inbox", "Inbox", mine, "warn"],
+    ["decisions", "Decisions", pending, "alert"],
+    ["people", "People", s.notes.filter((n) => n.status === "suggested").length, ""],
+    ["vault", "Vault", "", ""],
+    ["agent", "Agent", a.status === "locked" ? "!" : "", "alert"],
   ];
-  $("nav").innerHTML = tabs.map(([id, label, n]) => `<a href="#/${id}" class="${route() === id ? "on" : ""}">${label}${n ? `<b>${n}</b>` : ""}</a>`).join("");
+  $("nav").innerHTML = tabs
+    .map(([id, label, n, tone]) => `<a href="#/${id}" class="${route() === id ? "on" : ""}" ${route() === id ? 'aria-current="page"' : ""}>${ICONS[id]}<span class="nav-label">${label}</span>${n ? `<b class="${tone}">${n}</b>` : ""}</a>`)
+    .join("");
 
   // Re-rendering must not eat what someone is typing.
   const val = (el) => (el.type === "checkbox" ? el.checked : el.value);
@@ -455,6 +468,9 @@ $("scrim").addEventListener("click", () => {
 document.addEventListener("toggle", (e) => e.target.dataset?.dir && ui.dirs.set(e.target.dataset.dir, e.target.open), true);
 window.addEventListener("hashchange", () => {
   if ($("viewer").open) $("viewer").close();
+  // Leaving a page closes the clause drawer that was opened on it.
+  ui.openClause = null;
+  renderDrawer();
   refresh(true);
 });
 
@@ -489,6 +505,19 @@ $("form-pw").addEventListener("submit", async (e) => {
   }
 });
 
+// Demo sign-in, grouped so a visitor finds the client (owner, also the administrator) and a worker at once.
+function demoLogin(demo) {
+  const btn = (p, cls = "") => `<button class="demo-person ${cls}" data-act="demo-login" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span>${esc(p.role)}</span></button>`;
+  const owner = demo.people.filter((p) => /owner/i.test(p.role));
+  const worker = demo.people.filter((p) => /supervisor/i.test(p.role));
+  const team = demo.people.filter((p) => !owner.includes(p) && !worker.includes(p));
+  const group = (label, sub, people, cls) => (people.length ? `<div class="demo-group ${cls}"><span class="demo-label">${label} <span class="meta">${sub}</span></span><div class="demo-row">${people.map((p) => btn(p, cls)).join("")}</div></div>` : "");
+  return `<h4>Demo — step in as:</h4><p class="meta">${esc(demo.client)}. One click, no password.</p>
+    ${group("Client", "owner · admin · signs", owner, "client")}
+    ${group("Worker", "shop-floor supervisor", worker, "worker")}
+    ${group("Team", "operators and office", team, "team")}`;
+}
+
 function showAuth(info) {
   clearInterval(poll);
   Object.assign(ui, { tenant: null, state: null, openClause: null, viewing: null, newLogin: null });
@@ -500,7 +529,7 @@ function showAuth(info) {
   document.title = "Stasis · Sign in";
   const show = (demo) => {
     $("demo-login").hidden = !demo;
-    if (demo) $("demo-login").innerHTML = `<h4>Demo: step in as someone at ${esc(demo.client)}</h4><p>${demo.people.map((p) => `<button class="btn small" data-act="demo-login" data-id="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.role)}</span></button>`).join(" ")}</p>`;
+    if (demo) $("demo-login").innerHTML = demoLogin(demo);
   };
   if (info) show(info.demo);
   else

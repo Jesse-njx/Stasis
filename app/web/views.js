@@ -11,7 +11,7 @@ const empty = (title, text, actions = "") => `<div class="empty"><h2>${title}</h
 function decisionCard(d) {
   const open = d.status === "pending";
   return `<article class="card decision ${esc(d.status)}">
-    <header><span class="id">${esc(d.id)}</span><span class="chip">Clause ${esc(d.clause)}</span>${open ? "" : `<span class="pill ${d.status === "approved" ? "covered" : "gap"}">${esc(d.status)}</span>`}</header>
+    <header><span class="idchip">${esc(d.id)}</span><span class="pill clause">Clause ${esc(d.clause)}</span>${open ? "" : `<span class="pill ${d.status === "approved" ? "covered" : "gap"}">${esc(d.status)}</span>`}</header>
     <h3>${esc(d.title)}</h3>
     <p class="body">${esc(d.body)}</p>
     <p class="meta">Based on ${sources(d.sources)}</p>
@@ -19,7 +19,7 @@ function decisionCard(d) {
       open
         ? me().canSign
           ? `<footer><button class="btn primary" data-act="decide" data-id="${esc(d.id)}" data-action="approve">Approve as ${esc(actorName())}</button>
-           <button class="btn" data-act="decide" data-id="${esc(d.id)}" data-action="reject">Reject</button></footer>`
+           <button class="btn ghost-line" data-act="decide" data-id="${esc(d.id)}" data-action="reject">Reject</button></footer>`
           : `<p class="meta">Waiting for someone with signing rights.</p>`
         : `<footer><span class="meta">${esc(d.status === "approved" ? "Approved" : "Rejected")} by ${esc(d.decidedBy)} · ${esc(when(d.decidedAt))}</span>
            ${me().canSign ? `<button class="btn small" data-act="undo" data-id="${esc(d.id)}">Undo</button>` : ""}</footer>`
@@ -59,6 +59,37 @@ function requestCard(r, mine) {
   </article>`;
 }
 
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const RANK = { gap: 0, none: 0, partial: 1, covered: 2, na: 3 };
+
+// Donut of clause statuses, proportional to the same counts as the legend.
+function ring(r) {
+  const total = r.covered + r.partial + r.gap + r.na || 1;
+  const R = 38;
+  const C = 2 * Math.PI * R;
+  let off = 0;
+  const arcs = ["covered", "partial", "gap", "na"]
+    .filter((k) => r[k])
+    .map((k) => {
+      const len = (r[k] / total) * C;
+      const out = `<circle class="arc ${k}" r="${R}" cx="46" cy="46" stroke-dasharray="${Math.max(len - 1.5, 0.1).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"></circle>`;
+      off += len;
+      return out;
+    })
+    .join("");
+  return `<svg class="ring" viewBox="0 0 92 92" role="img" aria-label="Audit readiness ${r.percent} percent"><circle class="track" r="${R}" cx="46" cy="46"></circle><g transform="rotate(-90 46 46)">${arcs}</g><text x="46" y="52" class="ring-pct">${r.percent}%</text></svg>`;
+}
+
+function tile(c) {
+  const st = statusOf(c);
+  const n = new Set(c.evidence.map((e) => e.item)).size;
+  const asks = c.requests.filter((q) => q.status === "open").length;
+  return `<button class="tile ${st}" data-act="open-clause" data-id="${esc(c.id)}">
+    <span class="num">${esc(c.id)}</span><span class="title">${esc(c.title)}</span>
+    <span class="foot"><span class="st">${st === "none" ? "Not assessed" : esc(LABEL[st])}</span> · ${plural(n, "source")}${asks ? ` · ${asks} asked` : ""}${c.assessment?.adjusted ? ` · <span class="ruled">rule applied</span>` : ""}</span>
+  </button>`;
+}
+
 function map(s) {
   if (!s.items.length)
     return empty(
@@ -70,61 +101,103 @@ function map(s) {
   const total = r.covered + r.partial + r.gap + r.na || 1;
   const bar = ["covered", "partial", "gap", "na"].map((k) => `<span class="${k}" style="width:${(r[k] / total) * 100}%"></span>`).join("");
   const overdue = s.gauges.filter((g) => g.overdue);
+  const openReq = s.requests.filter((q) => q.status === "open");
+  const pending = s.decisions.filter((d) => d.status === "pending");
+  const kpi = (label, n, href, tone = "") => `<a class="kpi ${tone}" ${href ? `href="${href}"` : ""}><span class="kpi-value">${n}</span><span class="kpi-label">${label}</span></a>`;
+
   const groups = Object.entries(s.groups)
     .map(([g, title]) => {
-      const tiles = s.clauses
-        .filter((c) => c.group === g)
-        .map((c) => {
-          const st = statusOf(c);
-          const n = new Set(c.evidence.map((e) => e.item)).size;
-          const asks = c.requests.filter((q) => q.status === "open").length;
-          return `<button class="tile ${st}" data-act="open-clause" data-id="${esc(c.id)}">
-            <span class="num">${esc(c.id)}</span><span class="title">${esc(c.title)}</span>
-            <span class="foot">${st === "none" ? "not assessed" : esc(LABEL[st])} · ${n} source${n === 1 ? "" : "s"}${asks ? ` · ${asks} asked` : ""}${c.assessment?.adjusted ? " · rule applied" : ""}</span>
-          </button>`;
-        })
-        .join("");
-      return `<section class="group"><h3><b>${esc(g)}</b> ${esc(title)}</h3><div class="tiles">${tiles}</div></section>`;
+      const cs = s.clauses.filter((c) => c.group === g);
+      const count = (k) => cs.filter((c) => statusOf(c) === k).length;
+      const parts = [["covered", "covered"], ["partial", "partial"], ["gap", "gap"], ["na", "N/A"]].filter(([k]) => count(k)).map(([k, w]) => `${count(k)} ${w}`);
+      return `<section class="group">
+        <header class="group-head"><h3><b>${esc(g)}</b> ${esc(title)}</h3><span class="group-count">${parts.join(" · ") || "not assessed"}</span>
+          <span class="group-bar" title="${count("covered")} of ${cs.length} covered"><span style="width:${(count("covered") / (cs.length || 1)) * 100}%"></span></span></header>
+        <div class="tiles">${cs.map(tile).join("")}</div></section>`;
     })
     .join("");
+
+  const worst = [...s.clauses]
+    .filter((c) => RANK[statusOf(c)] <= 1)
+    .sort((a, b) => RANK[statusOf(a)] - RANK[statusOf(b)])
+    .slice(0, 5);
+  const signers = s.people.filter((p) => p.active && p.canSign).map((p) => p.name);
+  const waiting = [
+    ...openReq.map((q) => ({ href: "#/inbox", tag: "Request", text: q.question, who: q.to })),
+    ...pending.map((d) => ({ href: "#/decisions", tag: "Sign-off", text: d.title, who: signers.join(" or ") || "someone with signing rights" })),
+  ].slice(0, 3);
+
+  const rail = `<aside class="rail">
+      <section class="card rail-card"><h2>Top gaps to close</h2>
+        ${
+          worst.length
+            ? `<ul class="rank">${worst
+                .map((c) => {
+                  const n = new Set(c.evidence.map((e) => e.item)).size;
+                  return `<li><button data-act="open-clause" data-id="${esc(c.id)}"><i class="dot ${statusOf(c)}"></i><span class="num">${esc(c.id)}</span><span class="rank-title">${esc(c.title)}</span><span class="rank-n">${plural(n, "source")}</span></button></li>`;
+                })
+                .join("")}</ul>`
+            : `<p class="meta">No gaps or partial clauses.</p>`
+        }</section>
+      <section class="card rail-card"><h2>Needs a person <span class="meta">${openReq.length + pending.length}</span></h2>
+        ${
+          waiting.length
+            ? `<ul class="waiting">${waiting.map((w) => `<li><a href="${w.href}"><span class="chip">${w.tag}</span><span class="w-text">${esc(w.text)}</span><span class="meta">Waiting on ${esc(w.who)}</span></a></li>`).join("")}</ul>`
+            : `<p class="meta">Nothing is waiting on anyone.</p>`
+        }</section>
+    </aside>`;
+
   const gauges = s.gauges.length
-    ? `<section class="panel"><h2>Gauge register <span class="meta">built from ${new Set(s.gauges.flatMap((g) => g.sources)).size} submissions</span></h2>
+    ? `<section class="card gauges"><header class="card-head"><h2>Gauge register</h2><span class="meta">Built from ${plural(new Set(s.gauges.flatMap((g) => g.sources)).size, "submission")}; the later due date wins when a gauge appears twice.</span></header>
         <div class="table-wrap"><table><thead><tr><th>Gauge</th><th>Type</th><th>Last calibrated</th><th>Due</th><th>Cert</th><th>Status</th><th>Sources</th></tr></thead><tbody>
         ${s.gauges
           .map(
-            (g) => `<tr class="${g.overdue ? "bad" : ""}"><td><b>${esc(g.gauge_id)}</b></td><td>${esc(g.type)}</td><td>${esc(g.last_calibrated ?? "unknown")}</td><td>${esc(g.due ?? "unknown")}</td><td>${esc(g.cert ?? "none on file")}</td>
-              <td>${g.overdue ? pill("gap").replace("Gap", "Overdue") : g.due ? pill("covered").replace("Covered", "In date") : pill("partial").replace("Partial", "Unknown")}</td><td>${sources(g.sources)}</td></tr>`,
+            (g) => `<tr class="${g.overdue ? "bad" : ""}"><td class="mono"><b>${esc(g.gauge_id)}</b></td><td>${esc(g.type)}</td><td class="num-cell">${esc(g.last_calibrated ?? "unknown")}</td><td class="num-cell">${esc(g.due ?? "unknown")}</td><td class="mono">${esc(g.cert ?? "none on file")}</td>
+              <td>${g.overdue ? `<span class="pill gap">Overdue</span>` : g.due ? `<span class="pill covered">In date</span>` : `<span class="pill partial">Unknown</span>`}</td><td>${sources(g.sources)}</td></tr>`,
           )
           .join("")}
         </tbody></table></div></section>`
     : "";
-  return `<section class="summary">
-      <div class="score"><span class="pct">${r.percent}<small>%</small></span><span class="meta">audit readiness</span></div>
-      <div class="summary-main">
+
+  return `<section class="band">
+      ${ring(r)}
+      <div class="band-main">
+        <div class="band-title"><h2>Audit readiness</h2><span class="meta">ISO 9001:2015 · ${esc(s.tenant.name)}</span></div>
         <div class="bar">${bar}</div>
         <p class="legend"><span class="dot covered"></span>${r.covered} covered <span class="dot partial"></span>${r.partial} partial <span class="dot gap"></span>${r.gap} gaps <span class="dot na"></span>${r.na} not applicable</p>
-        <p class="meta">${s.items.length} submissions · last checked ${esc(when(s.assessedAt)) || "never"}${s.assessError ? ` · <span class="err">${esc(s.assessError)}</span>` : ""}</p>
+        <p class="meta">${plural(s.items.length, "submission")} · last checked ${esc(when(s.assessedAt)) || "never"}${s.busy.jobs.length ? ` · <span class="pulse">agent working</span>` : ""}${s.assessError ? ` · <span class="err">${esc(s.assessError)}</span>` : ""}</p>
       </div>
-      <div class="summary-actions"><button class="btn" data-act="assess">Re-check now</button><a class="btn" href="${esc(url("/api/audit-pack.md"))}">Download readiness pack</a></div>
+      <div class="kpis">
+        ${kpi("Open requests", openReq.length, "#/inbox", openReq.length ? "warn" : "")}
+        ${kpi("Awaiting sign-off", pending.length, "#/decisions", pending.length ? "warn" : "")}
+        ${kpi("Overdue items", overdue.length, "", overdue.length ? "bad" : "")}
+        ${kpi("Submissions", s.items.length, "#/inbox")}
+      </div>
+      <div class="band-actions"><button class="btn" data-act="assess">Re-check now</button><a class="btn primary" href="${esc(url("/api/audit-pack.md"))}">Download readiness pack</a></div>
     </section>
-    ${overdue.length ? `<p class="alert">Overdue calibration: ${overdue.map((g) => `<b>${esc(g.gauge_id)}</b> (due ${esc(g.due)})`).join(", ")}. Parts measured with an overdue gauge are a likely audit finding.</p>` : ""}
-    ${groups}${gauges}`;
+    ${
+      overdue.length
+        ? `<button class="alert alert-link" data-act="open-clause" data-id="7.1.5"><span class="alert-icon" aria-hidden="true">!</span><span>Overdue calibration: ${overdue.map((g) => `<b>${esc(g.gauge_id)}</b> (due ${esc(g.due)})`).join(", ")}. Parts measured with an overdue gauge are a likely audit finding.</span><span class="alert-go">Open 7.1.5 <span aria-hidden="true">→</span></span></button>`
+        : ""
+    }
+    <div class="ready-grid"><div class="ready-main">${groups}</div>${rail}</div>
+    ${gauges}`;
 }
 
 function clause(c) {
   const a = c.assessment;
   const st = statusOf(c);
   const drafting = ui.state.jobs.some((j) => j.type === "draft" && j.clause === c.id && (j.status === "queued" || j.status === "running"));
-  const sec = (title, inner) => (inner ? `<section><h4>${title}</h4>${inner}</section>` : "");
-  return `<header class="drawer-head"><div><span class="num">${esc(c.id)}</span> ${st === "none" ? "" : pill(st)}</div><button class="btn ghost" data-act="close" aria-label="Close">Close</button></header>
-    <h2>${esc(c.title)}</h2>
-    <p>${esc(c.plain)}</p>
-    <p class="meta">An auditor expects: ${esc(c.expects)} <span class="chip">${esc({ maintain: "kept current (procedure)", retain: "kept as proof (record)", both: "procedure and records" }[c.docType] ?? c.docType)}</span></p>
+  const sec = (title, inner) => (inner ? `<section class="dsec"><h4>${title}</h4>${inner}</section>` : "");
+  return `<header class="drawer-head"><div class="drawer-id"><span class="num">${esc(c.id)}</span> ${st === "none" ? "" : pill(st)}</div><button class="btn ghost" data-act="close" aria-label="Close">Close</button></header>
+    <h2 class="drawer-title">${esc(c.title)}</h2>
+    <p class="drawer-plain">${esc(c.plain)}</p>
+    <p class="expects"><b>An auditor expects:</b> ${esc(c.expects)} <span class="chip">${esc({ maintain: "kept current (procedure)", retain: "kept as proof (record)", both: "procedure and records" }[c.docType] ?? c.docType)}</span></p>
     ${a ? sec("Assessment", `<p>${esc(a.rationale)}</p>${a.adjusted ? `<p class="rule">Host rule applied: ${esc(a.adjusted)}</p>` : ""}`) : `<p class="meta">Not assessed yet.</p>`}
     ${sec(
-      `Evidence (${c.evidence.length})`,
+      `Evidence <span class="meta">${c.evidence.length}</span>`,
       c.evidence
-        .map((e) => `<div class="ev"><p class="meta">${src(e.item, e.at)} ${esc(e.filename)} · ${esc(e.type)} · ${esc(e.strength)} · from ${esc(e.by)}</p><blockquote>${esc(e.quote)}</blockquote><p>${esc(e.why)}</p></div>`)
+        .map((e) => `<article class="ev"><p class="ev-meta"><span class="idchip">${src(e.item, e.at)}</span> <span class="ev-file">${esc(e.filename)}</span> <span class="meta">${esc(e.type)} · ${esc(e.strength)} · from ${esc(e.by)}</span></p><blockquote>${esc(e.quote)}</blockquote><p class="meta">${esc(e.why)}</p></article>`)
         .join(""),
     )}
     ${sec("Missing", a?.missing.length ? `<ul>${a.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : "")}
@@ -157,7 +230,7 @@ function inbox(s) {
         <textarea data-keep="note" rows="3" placeholder="e.g. We check first parts on every setup but nobody writes it down except on the traveler."></textarea>
         <p><button class="btn" data-act="note">Add note as ${esc(me)}</button></p>
       </div>
-      <div class="panel">
+      <div class="panel asking ${mine.length ? "has" : ""}">
         <h2>Stasis is asking ${esc(me)} <span class="meta">${mine.length} open</span></h2>
         ${mine.length ? mine.map((r) => requestCard(r, true)).join("") : `<p class="meta">Nothing right now. When the agent finds a gap only you can close, the question shows up here.</p>`}
       </div>
@@ -170,9 +243,9 @@ function inbox(s) {
           ? `<ul class="items">${items
               .map(
                 (i) => `<li class="${esc(i.status)}">
-                <div><span class="id">${src(i.id)}</span> <b>${esc(i.artifact?.title ?? i.filename)}</b>${i.requestId ? ` <span class="chip">answers ${esc(i.requestId)}</span>` : ""}</div>
+                <div class="item-head"><span class="idchip">${src(i.id)}</span> <b>${esc(i.artifact?.title ?? i.filename)}</b>${i.requestId ? ` <span class="chip">answers ${esc(i.requestId)}</span>` : ""}</div>
                 <div class="meta">${esc(i.filename)} · ${esc(i.by)} · ${esc(when(i.at))}${i.media && i.kind !== "image" ? ` · ${mmss(i.media.duration)}${i.media.transcript.length ? " · transcript" : ""}${i.media.looks.length ? ` · agent looked ${i.media.looks.length}×` : ""}` : ""}</div>
-                ${i.artifact ? `<div class="sum">${esc(i.artifact.summary)}</div><div class="meta">${[...new Set(i.artifact.evidence.map((e) => e.clause))].map((c) => `<span class="chip">${esc(c)}</span>`).join(" ")}${i.artifact.flags.map((f) => ` <span class="chip flag ${esc(f.severity)}" title="${esc(f.text)}">flag ${esc(f.clause)}</span>`).join("")}</div>` : ""}
+                ${i.artifact ? `<div class="sum">${esc(i.artifact.summary)}</div><div class="meta chips">${[...new Set(i.artifact.evidence.map((e) => e.clause))].map((c) => `<span class="chip">${esc(c)}</span>`).join(" ")}${i.artifact.flags.map((f) => ` <span class="chip flag ${esc(f.severity)}" title="${esc(f.text)}">flag ${esc(f.clause)}</span>`).join("")}</div>` : ""}
                 ${i.status === "error" ? `<div class="err">${esc(i.error)} <button class="btn small" data-act="retry" data-id="${esc(i.id)}">Retry</button></div>` : i.status !== "done" ? `<div class="meta working">${esc(i.status)}…</div>` : ""}
               </li>`,
               )
@@ -187,7 +260,7 @@ function decisions(s) {
   const pending = s.decisions.filter((d) => d.status === "pending");
   const done = s.decisions.filter((d) => d.status !== "pending").reverse();
   if (!s.decisions.length) return empty("No decisions waiting", "When the agent needs a human to own something (a document, a scope exclusion, an overdue gauge), it lands here. The agent can propose; only a person can approve.");
-  return `<p class="lede">${me().canSign ? `Signing as <b>${esc(actor())}</b>.` : `You are signed in as <b>${esc(actor())}</b>, who does not have signing rights.`} The agent has no way to approve or reject anything here; each decision is recorded against the person who made it, and can be undone by someone with signing rights.</p>
+  return `<p class="notice">${me().canSign ? `Signing as <b>${esc(actor())}</b>.` : `You are signed in as <b>${esc(actor())}</b>, who does not have signing rights.`} The agent has no way to approve or reject anything here; each decision is recorded against the person who made it, and can be undone by someone with signing rights.</p>
     <section><h2>Awaiting sign-off <span class="meta">${pending.length}</span></h2><div class="cards">${pending.map(decisionCard).join("") || `<p class="meta">All caught up.</p>`}</div></section>
     ${done.length ? `<section><h2>Decided <span class="meta">${done.length}</span></h2><div class="cards">${done.map(decisionCard).join("")}</div></section>` : ""}`;
 }
@@ -196,7 +269,7 @@ function treeHtml(nodes, depth = 0) {
   return `<ul>${nodes
     .map((n) =>
       n.dir
-        ? `<li><details data-dir="${esc(n.path)}" ${(ui.dirs.get(n.path) ?? depth < 1) ? "open" : ""}><summary>${esc(n.name)}</summary>${treeHtml(n.children ?? [], depth + 1)}</details></li>`
+        ? `<li><details data-dir="${esc(n.path)}" ${(ui.dirs.get(n.path) ?? depth < 1) ? "open" : ""}><summary><span class="folder">${esc(n.name)}</span><span class="count">${(n.children ?? []).length}</span></summary>${treeHtml(n.children ?? [], depth + 1)}</details></li>`
         : `<li><button class="file ${ui.vaultPath === n.path ? "on" : ""}" data-act="vault-open" data-path="${esc(n.path)}">${esc(n.name)}</button></li>`,
     )
     .join("")}</ul>`;
@@ -209,7 +282,7 @@ function vault() {
   const file = p ? url(`/api/vault/file?path=${encodeURIComponent(p)}`) : "";
   const preview = !p
     ? `<p class="meta">Pick a file. Start with README.md for the index.</p>`
-    : `<header><b>${esc(p)}</b> <a class="btn small" href="${esc(file)}" target="_blank" rel="noopener">Open raw</a></header>` +
+    : `<header><div><b>${esc(p.split("/").pop())}</b><span class="meta">${esc(p.split("/").slice(0, -1).join(" / ") || "vault root")}</span></div> <a class="btn small" href="${esc(file)}" target="_blank" rel="noopener">Open raw</a></header>` +
       (ui.vaultText != null ? `<pre>${esc(ui.vaultText)}</pre>` : /\.(png|jpe?g|gif|webp)$/i.test(p) ? `<img src="${esc(file)}" alt="">` : `<p class="meta">No inline preview for this file type.</p>`);
   return `<p class="lede">Generated from the dump after every job and decision. It can be deleted and rebuilt at any time; the raw submissions are the source of truth.</p>
     <div class="vault"><nav class="tree" data-scroll="tree">${treeHtml(t)}</nav><section class="preview" data-scroll="preview">${preview}</section></div>`;
@@ -241,7 +314,7 @@ function agent(s) {
         ${
           s.jobs.length
             ? `<div class="table-wrap"><table><thead><tr><th>Job</th><th>Type</th><th>Status</th><th>Calls</th><th>Refused</th><th>Scope</th><th>Started</th></tr></thead><tbody>${s.jobs
-                .map((j) => `<tr class="${j.status === "error" ? "bad" : ""}"><td>${esc(j.id)}</td><td>${esc(j.type)}</td><td>${esc(j.status)}${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}${j.note ? `<div class="meta">${esc(j.note)}</div>` : ""}</td><td>${esc(j.calls)}</td><td>${esc(j.refused)}</td><td>${esc(j.clause ?? (j.items.length ? `${j.items.length} item${j.items.length === 1 ? "" : "s"}` : "all"))}</td><td>${esc(clock(j.startedAt))}</td></tr>`)
+                .map((j) => `<tr class="${j.status === "error" ? "bad" : ""}"><td>${esc(j.id)}</td><td>${esc(j.type)}</td><td><span class="pill ${{ done: "covered", error: "gap", running: "partial" }[j.status] ?? "na"}">${esc(j.status)}</span>${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}${j.note ? `<div class="meta">${esc(j.note)}</div>` : ""}</td><td>${esc(j.calls)}</td><td>${esc(j.refused)}</td><td>${esc(j.clause ?? (j.items.length ? `${j.items.length} item${j.items.length === 1 ? "" : "s"}` : "all"))}</td><td>${esc(clock(j.startedAt))}</td></tr>`)
                 .join("")}</tbody></table></div>`
             : `<p class="meta">No jobs yet.</p>`
         }</section>
