@@ -30,6 +30,7 @@ export const ui = {
   seenAudit: null,
   badges: {},
   filter: null, // status the readiness charts are filtered to
+  demo: null, // the demo client's people, when one-click demo sign-in is on
 };
 let lastJson = "";
 let poll;
@@ -269,6 +270,7 @@ function render() {
   $("client-name").textContent = s.tenant.name;
   $("me").innerHTML = `<span class="who-mark" aria-hidden="true">${esc(s.me.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><span class="who-text"><b>${esc(s.me.name)}</b><span>${esc(s.me.role)}</span></span>`;
   renderMode(s);
+  renderDemoSwitch(s);
   renderNav(s, r);
   $("busy").classList.toggle("on", s.busy.jobs.length > 0 || Date.now() < ui.checkingUntil);
 
@@ -318,6 +320,38 @@ function render() {
   renderDrawer(false);
   renderViewer();
 }
+
+// Judges switch between the demo client's people without signing out. It uses the same one-click
+// demo sign-in as the sign-in page, so it exists only where the server allows that.
+const DEMO_LABEL = (p) => (/owner/i.test(p.role) ? "Client" : /supervisor/i.test(p.role) ? "Worker" : "Team");
+function renderDemoSwitch(s) {
+  const box = $("demo-switch");
+  const demo = ui.demo;
+  const show = Boolean(demo && s.tenant.demo && demo.people.some((p) => p.id === s.me.personId));
+  box.hidden = !show;
+  if (!show) return;
+  const sel = $("demo-role");
+  const opts = demo.people.map((p) => `<option value="${esc(p.id)}" title="${esc(p.role)}">${esc(DEMO_LABEL(p))} · ${esc(p.name)}</option>`).join("");
+  if (sel.dataset.opts !== opts) {
+    sel.innerHTML = opts;
+    sel.dataset.opts = opts;
+  }
+  if (document.activeElement !== sel) sel.value = s.me.personId;
+}
+$("demo-role").addEventListener("change", async (e) => {
+  const id = e.target.value;
+  const p = ui.demo?.people.find((x) => x.id === id);
+  try {
+    await post("/api/auth/demo", { person: id });
+    // A different person sees different badges and a different inbox; replay the page's entrance for them.
+    Object.assign(ui, { route: null, badges: {}, openClause: null, editPerson: null, declining: null, newLogin: null });
+    lastJson = "";
+    await refresh(true);
+    if (p) toast(`Now viewing as ${p.name} (${p.role}).`);
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 function renderMode(s) {
   const m = $("mode");
@@ -855,6 +889,7 @@ async function start() {
   const info = await (await fetch("/api/auth/me")).json();
   if (!info.user) return showAuth(info);
   ui.tenant = info.user.tenant;
+  ui.demo = info.demo;
   clearInterval(poll);
   await refresh(true);
   poll = setInterval(refresh, 1500);

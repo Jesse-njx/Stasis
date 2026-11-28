@@ -806,7 +806,7 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
 .jt-ms { position: absolute; right: 4px; top: -1px; font-size: 10px; color: var(--muted); line-height: 14px; }
 
 /* Inbox: submissions as a grid of file cards; the summary lives in the tooltip */
-.cols:has(.subs) { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); }
+@media (min-width: 1024px) { .cols:has(.subs) { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); } }
 .subs .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s2); margin: 0; }
 .subs .items li { position: relative; display: flex; flex-direction: column; gap: 6px; padding: var(--s3); padding-top: 34px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--bg); transition: transform var(--t2) var(--ease), border-color var(--t1) var(--ease); }
 .subs .items li:hover { transform: translateY(-2px); border-color: var(--line-3); background: var(--bg-2); }
@@ -824,3 +824,15 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
 .stats > .stat.neutral { background: transparent; }
 .hero-viz { background-image: radial-gradient(circle at 50% 56%, rgba(120, 255, 200, 0.06), transparent 60%); }
 @media (max-width: 1200px) { .stats > a.stat:first-of-type { margin-left: 0; } }
+
+/* Demo role switcher */
+.demo-switch { display: flex; flex-direction: column; gap: 6px; padding: var(--s2) var(--s3) var(--s3); margin: 0 calc(-1 * var(--s1)); border: 1px solid var(--line-2); border-radius: var(--r2); background: rgba(190, 255, 225, 0.03); }
+.demo-switch .label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.demo-switch .label i { width: 6px; height: 6px; border-radius: 50%; background: var(--text); animation: pulse 2s ease-in-out infinite; }
+.demo-switch select { width: 100%; padding: 7px 28px 7px 10px; font: 500 var(--fs-sm) var(--sans); color: var(--text); background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2385958d' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 10px center; border: 1px solid var(--line-2); border-radius: var(--r1); appearance: none; -webkit-appearance: none; cursor: pointer; }
+.demo-switch select:hover { border-color: var(--line-3); }
+@media (max-width: 1023px) {
+  .demo-switch { flex-direction: row; align-items: center; padding: 0; margin: 0; border: 0; background: none; }
+  .demo-switch .label { display: none; }
+  .demo-switch select { width: auto; max-width: 46vw; padding: 5px 24px 5px 8px; font-size: var(--fs-xs); }
+}
