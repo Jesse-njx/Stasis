@@ -117,7 +117,12 @@ const T =
   (fn: (req: TReq, res: express.Response) => unknown): express.RequestHandler<{ tenant: string; id?: string }> =>
   (req, res, next) => {
     try {
-      Promise.resolve(inTenant(req.params.tenant, () => fn(req, res))).catch(next);
+      // Every change a person makes is written through, even when the handler itself forgets to save.
+      // save() is debounced and writes only what changed, so this costs nothing on a read.
+      const write = req.method !== "GET" ? () => inTenant(req.params.tenant, save) : () => {};
+      Promise.resolve(inTenant(req.params.tenant, () => fn(req, res)))
+        .then(write, (err) => (write(), next(err)))
+        .catch(next);
     } catch (err) {
       next(err);
     }

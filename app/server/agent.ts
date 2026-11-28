@@ -734,6 +734,24 @@ export function agentRouter() {
   return r;
 }
 
+/**
+ * Test seam: lets the test suite drive the real agent API (layer 3) without starting a harness.
+ * `begin` binds a job to the tenant in scope exactly as `pump` does; `end` releases it.
+ */
+export const testing = {
+  token: () => token,
+  begin(job: Job, opts: { focus?: string[] | null; texts?: Record<string, string> } = {}) {
+    running = { job, proposed: new Map(), proposals: [], texts: new Map(Object.entries(opts.texts ?? {})), requests: 0, focus: opts.focus ?? null, looks: 0, lookedMs: 0, lookingSince: 0, recalls: 0, notes: 0, drafted: false };
+    agent.current = job.id;
+    agent.currentTenant = tenantId();
+    return running;
+  },
+  end() {
+    running = null;
+    agent.current = agent.currentTenant = null;
+  },
+};
+
 export function init(listenPort: number) {
   port = listenPort;
   for (const t of tenantIds())
