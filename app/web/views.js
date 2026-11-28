@@ -3,6 +3,16 @@
 import { LABEL, actor, actorName, esc, me, mmss, src, ui, url } from "./app.js";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+// Short relative time for cards: "just now", "12m ago", "3h ago", "2d ago", then the date.
+const ago = (iso) => {
+  if (!iso) return "";
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)}h ago`;
+  if (m < 14 * 24 * 60) return `${Math.round(m / 1440)}d ago`;
+  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+};
 const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const sources = (ids) => (ids?.length ? ids.map(src).join(" ") : "<i>none</i>");
 const statusOf = (c) => c.assessment?.status ?? "none";
@@ -148,7 +158,7 @@ function sunburst(s, ctx) {
 
 /** Evidence flow: every submission on the left, every clause on the right, one band per piece of filed evidence. */
 function sankey(s) {
-  const W = 460, H = 560, x0 = 118, x1 = W - 52, nodeW = 7, gapL = 7, gapR = 5;
+  const W = 500, H = 560, x0 = 158, x1 = W - 52, nodeW = 7, gapL = 7, gapR = 5;
   const clauses = s.clauses;
   const cIndex = new Map(clauses.map((c, i) => [c.id, i]));
   const links = [];
@@ -205,11 +215,41 @@ function sankey(s) {
     })
     .join("");
   const short = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-  const leftNodes = [...left.values()]
-    .map((n) => `<g class="sk-node item" data-hl data-item="${esc(n.it.id)}" data-tip="${esc(`${n.it.id} · ${n.it.artifact?.title ?? n.it.filename}|from ${n.it.by} · evidence for ${plural(n.n, "clause")}`)}">
+  // File names get a fixed column and up to two lines, so a judge can read which file flows where.
+  const wrap = (t, n = 20) => {
+    const words = t.split(/\s+/);
+    const lines = [""];
+    for (const w of words) {
+      const cur = lines.at(-1);
+      if ((cur ? cur.length + 1 : 0) + w.length <= n) lines[lines.length - 1] = cur ? `${cur} ${w}` : w;
+      else if (lines.length < 2) lines.push(w.length > n ? `${w.slice(0, n - 1)}…` : w);
+      else {
+        lines[1] = short(`${lines[1]} ${w}`, n);
+        break;
+      }
+    }
+    return lines.map((l) => (l.length > n ? `${l.slice(0, n - 1)}…` : l));
+  };
+  const leftList = [...left.values()].map((n) => ({ n, lines: wrap(n.it.artifact?.title ?? n.it.filename) }));
+  // Push labels apart top to bottom, then back up if the last one would leave the panel.
+  const LINE = 14;
+  const ly = leftList.map(({ n, lines }) => n.y + n.h / 2 - ((lines.length - 1) * LINE) / 2 + 4);
+  for (let i = 1; i < ly.length; i++) ly[i] = Math.max(ly[i], ly[i - 1] + leftList[i - 1].lines.length * LINE + 3);
+  const lastBottom = (i) => ly[i] + (leftList[i].lines.length - 1) * LINE;
+  if (lastBottom(ly.length - 1) > H - 4) {
+    ly[ly.length - 1] -= lastBottom(ly.length - 1) - (H - 4);
+    for (let i = ly.length - 2; i >= 0; i--) ly[i] = Math.min(ly[i], ly[i + 1] - leftList[i].lines.length * LINE - 3);
+  }
+  const leftNodes = leftList
+    .map(({ n, lines }, i) => {
+      const mid = n.y + n.h / 2;
+      const labelMid = ly[i] - 4 + ((lines.length - 1) * LINE) / 2;
+      return `<g class="sk-node item" data-hl data-item="${esc(n.it.id)}" data-tip="${esc(`${n.it.id} · ${n.it.artifact?.title ?? n.it.filename}|${n.it.filename} · from ${n.it.by} · evidence for ${plural(n.n, "clause")}`)}">
         <rect x="${x0}" y="${n.y.toFixed(1)}" width="${nodeW}" height="${Math.max(n.h, 2).toFixed(1)}" rx="2"></rect>
-        <text x="${x0 - 8}" y="${(n.y + n.h / 2 + 3.5).toFixed(1)}" text-anchor="end">${esc(short(n.it.artifact?.title ?? n.it.filename, 17))}</text>
-      </g>`)
+        ${Math.abs(labelMid - mid) > 3 ? `<path class="sk-leader" d="M${x0 - 1} ${mid.toFixed(1)}L${x0 - 6} ${labelMid.toFixed(1)}"></path>` : ""}
+        <text x="${x0 - 9}" y="${ly[i].toFixed(1)}" text-anchor="end">${lines.map((l, k) => `<tspan x="${x0 - 9}" dy="${k ? LINE : 0}">${esc(l)}</tspan>`).join("")}</text>
+      </g>`;
+    })
     .join("");
   // Labels need about 12px each; nudge them apart where small nodes sit close together.
   const labelY = (nodes, minGap = 14) => {
@@ -431,7 +471,8 @@ function inbox(s, ctx) {
                 return `<li class="${esc(i.status)} ${isNew ? "new" : ""} k-${esc(i.kind)}" style="--i:${Math.min(k, 16)}" ${i.artifact ? `data-tip="${esc(`${i.artifact.title}|${i.artifact.summary}`)}"` : ""}>
                 <span class="file-glyph" aria-hidden="true">${esc((i.filename.split(".").pop() || "txt").slice(0, 4).toUpperCase())}</span>
                 <div class="item-head"><span class="idchip">${src(i.id)}</span><b>${esc(i.artifact?.title ?? i.filename)}</b>${i.requestId ? `<span class="tag">answers ${esc(i.requestId)}</span>` : ""}</div>
-                <div class="muted small">${esc(i.filename)} · ${esc(i.by)} · ${esc(when(i.at))}${i.media && i.kind !== "image" ? ` · ${mmss(i.media.duration)}${i.media.transcript.length ? " · transcript" : ""}${i.media.looks.length ? ` · agent looked ${i.media.looks.length}×` : ""}` : ""}</div>
+                <div class="item-meta" title="${esc(`${i.by} · ${when(i.at)}`)}"><span>${esc(i.by)}</span><span>${esc(ago(i.at))}</span>${i.media && i.kind !== "image" ? `<span>${mmss(i.media.duration)}${i.media.transcript.length ? " · transcript" : ""}${i.media.looks.length ? ` · looked ${i.media.looks.length}×` : ""}</span>` : ""}</div>
+                <div class="item-file muted small" title="${esc(i.filename)}">${esc(i.filename)}</div>
                 ${i.artifact ? `<div class="sum">${esc(i.artifact.summary)}</div><div class="chips">${[...new Set(i.artifact.evidence.map((e) => e.clause))].map((c, j) => `<span class="chip" style="--j:${j}">${esc(c)}</span>`).join("")}${i.artifact.flags.map((f) => `<span class="chip flag ${esc(f.severity)}" title="${esc(f.text)}">flag ${esc(f.clause)}</span>`).join("")}</div>` : ""}
                 ${i.status === "error" ? `<div class="err small">${esc(i.error)} <button class="btn sm" data-act="retry" data-id="${esc(i.id)}">Retry</button></div>` : i.status !== "done" ? `<div class="muted small working">${esc(i.status)}…</div>` : ""}
               </li>`;
@@ -529,7 +570,6 @@ function agent(s, ctx) {
       return `<g class="layer" style="--i:${i}" data-tip="${esc(`Layer ${l.n} · ${l.name}|${l.tip}`)}">
         <rect x="${10 + inset}" y="${10 + inset}" width="${400 - inset * 2}" height="${300 - inset * 2}" rx="${22 - i * 2}"></rect>
         <text x="${24 + inset}" y="${28 + inset}" class="layer-n">${l.n} · ${esc(l.name.toUpperCase())}</text>
-        <text x="${396 - inset}" y="${28 + inset}" text-anchor="end" class="layer-s">${esc(l.stat)}</text>
       </g>`;
     })
     .join("");
@@ -562,6 +602,7 @@ function agent(s, ctx) {
         <svg class="layers" viewBox="0 0 420 320" role="img" aria-label="Five restriction layers">${ring}
           <g class="core"><circle cx="210" cy="172" r="26"></circle><text x="210" y="176" text-anchor="middle">MODEL</text></g>
         </svg>
+        <ol class="layer-legend">${layers.map((l) => `<li data-tip="${esc(`Layer ${l.n} · ${l.name}|${l.tip}`)}"><span class="mono">${l.n}</span><b>${esc(l.name)}</b><span class="muted">${esc(l.stat)}</span></li>`).join("")}</ol>
         <div class="toolbelt">${Object.entries(p.jobs).map(([job, tools]) => `<div><span class="mono strong">${esc(job)}</span>${tools.map((t) => `<span class="tool">${short(t)}</span>`).join("")}</div>`).join("")}</div>
       </section>
       <section class="panel"><header class="panel-head">${label("Jobs · duration")}<span class="muted small mono">calls/refused</span></header>

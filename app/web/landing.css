@@ -153,9 +153,10 @@ p { margin: 0; }
 /* Motion: only when JS is on and motion is welcome; content is visible without it */
 @media (prefers-reduced-motion: no-preference) {
   .js .reveal { animation: up 900ms var(--ease) both; animation-delay: calc(var(--d, 0) * 110ms + 80ms); }
-  .js .rise { opacity: 0; transform: translateY(18px); transition: opacity 700ms var(--ease), transform 700ms var(--ease); transition-delay: calc(var(--d, 0) * 90ms); }
-  .js .rise.in { opacity: 1; transform: none; }
-  .js .frame.rise.in:hover { transform: translateY(-3px); }
+  /* Hidden only once landing.js has an observer running (it adds .reveal-on); visible otherwise. */
+  .reveal-on .rise:not(.in) { opacity: 0; transform: translateY(18px); }
+  .reveal-on .rise { transition: opacity 700ms var(--ease), transform 700ms var(--ease); transition-delay: calc(var(--d, 0) * 90ms); }
+  .reveal-on .frame.rise.in:hover { transform: translateY(-3px); }
 }
 @keyframes up { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {

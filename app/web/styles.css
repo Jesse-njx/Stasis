@@ -857,7 +857,7 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
 .hero-viz { justify-content: center; }
 .hero-viz .sunburst { max-height: none; width: 100%; max-width: 620px; }
 .flow-viz .sankey { max-height: 640px; }
-.sankey .sk-node text { font-size: 12px; }
+.sankey .sk-node text { font-size: 13.5px; }
 .sankey text.sk-id { font: 500 11.5px var(--mono); fill: var(--text-2); }
 .sankey .sk-node.clause.gap text.sk-id { fill: var(--gap); }
 @media (max-width: 1200px) {
@@ -874,3 +874,16 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
 .back-home { position: absolute; top: var(--s5); left: clamp(32px, 6vw, 96px); font: 500 var(--fs-label) var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
 .back-home:hover { color: var(--text); }
 @media (max-width: 1023px) { .back-home { position: static; margin-bottom: var(--s2); } }
+
+/* Layer legend: the counts sit beside the diagram, so nothing overlaps inside the frames */
+.layer-legend { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--line); }
+.layer-legend li { display: grid; grid-template-columns: 22px minmax(0, 0.9fr) minmax(0, 1.4fr); gap: var(--s2); align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.layer-legend .mono { color: var(--muted); font-size: var(--fs-xs); }
+.layer-legend b { font-weight: 600; }
+.layer-legend .muted { font-size: var(--fs-xs); text-align: right; }
+@media (max-width: 640px) { .layer-legend li { grid-template-columns: 22px minmax(0, 1fr); } .layer-legend .muted { grid-column: 2; text-align: left; } }
+
+/* Inbox card meta: submitter and time always readable; the file name may truncate below them */
+.item-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: var(--fs-xs); color: var(--text-2); }
+.item-meta span + span::before { content: "·"; margin-right: 8px; color: var(--faint); }
+.subs .item-file { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }

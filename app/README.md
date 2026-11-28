@@ -117,5 +117,5 @@ Each client's `vault/` is regenerated after every job and decision: one folder p
 - The model reasons before it answers, and reasoning counts against the output cap. `STASIS_REASONING=low` (the default) finishes an assessment in a few minutes; `medium` can take more than twenty.
 - Text files are read directly; photos and videos through the vision route; audio through its transcript. PDFs are stored and listed but not read yet. Without `VISION_*` the agent works from transcripts only.
 - Live captions depend on the browser's speech recognition (Chrome and Safari have it; Firefox does not), and their times are approximate.
-- The server binds to 127.0.0.1. Publishing it needs HTTPS in front (the session cookie is marked Secure when the request is), and there is no password reset by email: an administrator resets a login.
+- The server listens on `HOST` (default `0.0.0.0`, so a hosting platform can reach it; set `HOST=127.0.0.1` to keep it on this machine) and `PORT` (default 4100). Publishing it needs HTTPS in front (the session cookie is marked Secure when the request is), and there is no password reset by email: an administrator resets a login.
 - The clause catalog is a paraphrase for readiness work, not the text of the standard.

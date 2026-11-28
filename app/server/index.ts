@@ -451,8 +451,10 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 const port = Number(process.env.PORT) || 4100;
-app.listen(port, "127.0.0.1", () => {
-  console.log(`Stasis running at http://localhost:${port}`);
+// 0.0.0.0 so a hosting platform (or a phone on the same network) can reach it; set HOST=127.0.0.1 to keep it local.
+const host = process.env.HOST || "0.0.0.0";
+app.listen(port, host, () => {
+  console.log(`Stasis running at http://localhost:${port} (listening on ${host})`);
   console.log(agent.aiEnabled ? `Agent: ${agent.MODEL} inside DeepSeek Harness, restricted by dsh/policy.json` : "Offline mode: no LLM_API_KEY; using keyword heuristics instead of the agent.");
   agent.init(port);
 });
