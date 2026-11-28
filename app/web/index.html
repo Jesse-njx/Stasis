@@ -22,30 +22,41 @@
     <main id="view" class="view" hidden></main>
 
     <main id="auth" class="auth" hidden>
-      <div class="auth-card">
+      <section class="auth-hero">
         <span class="mark">STASIS</span>
-        <p class="tag">Don't organize. Just dump.</p>
-        <div class="seg" role="tablist">
-          <button class="on" data-act="auth-tab" data-tab="in">Sign in</button>
-          <button data-act="auth-tab" data-tab="up">New client</button>
+        <h1>ISO 9001 readiness from the mess you already have.</h1>
+        <p class="auth-lede">Staff dump chats, photos, spreadsheets and voice notes. A tightly boxed agent maps them to the clauses an auditor checks, quotes the evidence word for word, and asks the right person for what is missing. People still sign.</p>
+        <ol class="auth-steps">
+          <li><b>Dump</b><span>Anything, unsorted. Nobody files.</span></li>
+          <li><b>Map</b><span>Evidence per clause, every quote verified.</span></li>
+          <li><b>Chase</b><span>Gaps routed to the one person who knows.</span></li>
+          <li><b>Sign</b><span>Only humans approve. Everything is logged.</span></li>
+        </ol>
+      </section>
+      <section class="auth-side">
+        <div id="demo-login" class="demo-login" hidden></div>
+        <div class="auth-card">
+          <div class="seg" role="tablist">
+            <button class="on" data-act="auth-tab" data-tab="in">Sign in</button>
+            <button data-act="auth-tab" data-tab="up">New client</button>
+          </div>
+          <form id="form-in" class="form one">
+            <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+            <button class="btn primary">Sign in</button>
+          </form>
+          <form id="form-up" class="form one" hidden>
+            <label>Company name<input name="company" placeholder="e.g. Acme Tooling Ltd" required /></label>
+            <label>Your name<input name="name" autocomplete="name" required /></label>
+            <label>Your role<input name="role" placeholder="Owner" /></label>
+            <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+            <label>Password <span class="meta">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" minlength="10" required /></label>
+            <button class="btn primary">Create client and sign in</button>
+            <p class="meta">You become the administrator of a new, empty client. Nothing is shared between clients.</p>
+          </form>
+          <p id="auth-error" class="err" role="alert"></p>
         </div>
-        <form id="form-in" class="form one">
-          <label>Email<input name="email" type="email" autocomplete="username" required /></label>
-          <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
-          <button class="btn primary">Sign in</button>
-        </form>
-        <form id="form-up" class="form one" hidden>
-          <label>Company name<input name="company" placeholder="e.g. Acme Tooling Ltd" required /></label>
-          <label>Your name<input name="name" autocomplete="name" required /></label>
-          <label>Your role<input name="role" placeholder="Owner" /></label>
-          <label>Email<input name="email" type="email" autocomplete="username" required /></label>
-          <label>Password <span class="meta">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" minlength="10" required /></label>
-          <button class="btn primary">Create client and sign in</button>
-          <p class="meta">You become the administrator of a new, empty client. Nothing is shared between clients.</p>
-        </form>
-        <p id="auth-error" class="err" role="alert"></p>
-        <div id="demo-login" hidden></div>
-      </div>
+      </section>
     </main>
 
     <aside id="drawer" class="drawer" hidden><div class="drawer-inner" id="drawer-inner"></div></aside>

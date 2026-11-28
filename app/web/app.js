@@ -398,6 +398,7 @@ document.addEventListener("click", async (ev) => {
       return showAuth();
     } else if (d.act === "demo-login") {
       await post("/api/auth/demo", { person: d.id });
+      if (d.land) location.hash = `#/${d.land}`;
       return start();
     } else if (d.act === "auth-tab") {
       for (const b of t.parentElement.children) b.classList.toggle("on", b === t);
@@ -489,6 +490,28 @@ $("form-pw").addEventListener("submit", async (e) => {
   }
 });
 
+// The three doors judges and new visitors expect, mapped onto the demo client's people by role.
+const DEMO_ROLES = [
+  { key: "admin", label: "Admin", role: /consultant/i, land: "people", what: "Runs Stasis for the shop: roster, logins, the agent and its audit log." },
+  { key: "client", label: "Client", role: /owner/i, land: "map", what: "The owner. Sees readiness, signs decisions and documents." },
+  { key: "contractor", label: "Contractor", role: /supervisor/i, land: "inbox", what: "On the floor. Gets the agent's questions and answers from a phone." },
+];
+function demoLogin(demo) {
+  const used = new Set();
+  const doors = DEMO_ROLES.map((r) => {
+    const p = demo.people.find((x) => r.role.test(x.role));
+    if (!p) return "";
+    used.add(p.id);
+    return `<button class="door ${r.key}" data-act="demo-login" data-id="${esc(p.id)}" data-land="${r.land}">
+      <span class="door-role">${r.label}</span><span class="door-name">${esc(p.name)}</span><span class="door-title">${esc(p.role)}</span><span class="door-what">${esc(r.what)}</span>
+    </button>`;
+  }).join("");
+  const rest = demo.people.filter((p) => !used.has(p.id));
+  return `<h2>Try the demo <span class="meta">${esc(demo.client)}, a 25-person machine shop</span></h2>
+    <div class="doors">${doors}</div>
+    ${rest.length ? `<p class="meta others">Or step in as ${rest.map((p) => `<button class="link" data-act="demo-login" data-id="${esc(p.id)}">${esc(p.name)}</button> <span>(${esc(p.role)})</span>`).join(", ")}</p>` : ""}`;
+}
+
 function showAuth(info) {
   clearInterval(poll);
   Object.assign(ui, { tenant: null, state: null, openClause: null, viewing: null, newLogin: null });
@@ -500,7 +523,7 @@ function showAuth(info) {
   document.title = "Stasis · Sign in";
   const show = (demo) => {
     $("demo-login").hidden = !demo;
-    if (demo) $("demo-login").innerHTML = `<h4>Demo: step in as someone at ${esc(demo.client)}</h4><p>${demo.people.map((p) => `<button class="btn small" data-act="demo-login" data-id="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.role)}</span></button>`).join(" ")}</p>`;
+    if (demo) $("demo-login").innerHTML = demoLogin(demo);
   };
   if (info) show(info.demo);
   else

@@ -63,6 +63,20 @@ describe("sign-in and access", () => {
   });
 });
 
+describe("demo doors", () => {
+  test("the demo offers an admin, a client and a contractor, each with a working login", async () => {
+    const c = srv.client();
+    const me = (await c.get("/api/auth/me")).json;
+    const roles = me.demo.people.map((p: any) => p.role);
+    for (const r of ["Quality consultant", "Owner", "Supervisor"]) assert.ok(roles.includes(r), r);
+    const consultant = me.demo.people.find((p: any) => p.role === "Quality consultant");
+    assert.equal((await c.demo(consultant.id)).status, 200);
+    const s = await c.state();
+    assert.equal(s.me.isAdmin, true, "the consultant administers the roster");
+    assert.equal(s.me.canSign, false, "the owner signs, not the consultant");
+  });
+});
+
 describe("roles", () => {
   test("an operator cannot load the dump, reset, manage people or sign", async () => {
     const c = srv.client();
@@ -98,6 +112,16 @@ describe("the demo flow, offline", () => {
     assert.ok(state.items.every((i: any) => i.status === "done"), JSON.stringify(state.items.map((i: any) => [i.filename, i.status, i.error])));
     assert.ok(state.readiness.percent > 0 && state.readiness.percent < 100, `readiness ${state.readiness.percent}%`);
     assert.ok(state.assessedAt);
+  });
+
+  test("offline mode still routes gaps to named staff", () => {
+    const open = state.requests.filter((q: any) => q.status === "open");
+    assert.ok(open.length > 0, "no staff requests were raised");
+    const names = state.people.filter((p: any) => p.active).map((p: any) => p.name);
+    for (const q of open) {
+      assert.ok(names.includes(q.to), q.to);
+      assert.ok(q.whyThem, "every request says why that person");
+    }
   });
 
   test("the overdue caliper holds 7.1.5 below covered and asks for a sign-off", () => {

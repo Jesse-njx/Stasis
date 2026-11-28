@@ -150,3 +150,47 @@ export function draftOffline(input: { clause: string; evidence: { id: string; qu
   ].join("\n");
   return { title: `${c.title} (draft)`, body };
 }
+
+// Offline stand-in for the agent's staff requests: each open gap goes to the person whose profile
+// best matches the clause, by keyword. It never asks someone who declined that clause, never
+// duplicates an open request, and stays within the same per-person limit the agent has.
+const STOP = new Set(["about", "their", "which", "other", "these", "things"]);
+export function askOffline(input: {
+  gaps: string[];
+  people: { name: string; role: string; does: string; knows: string[]; active: boolean }[];
+  requests: { to: string; clause: string; status: string }[];
+  maxRequests: number;
+  perPerson: number;
+}) {
+  const out: { to: string; clause: string; question: string; why: string; whyThem: string }[] = [];
+  const open = (name: string) => input.requests.filter((r) => r.status === "open" && r.to === name).length + out.filter((o) => o.to === name).length;
+  for (const id of input.gaps) {
+    if (out.length >= input.maxRequests) break;
+    const c = clauseById(id);
+    if (!c || input.requests.some((r) => r.clause === id && r.status === "open")) continue;
+    const words = c.title.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 5 && !STOP.has(w));
+    const tests = [...rx(c.kw), ...words.map((w) => new RegExp(`\\b${w.slice(0, 6)}`, "i"))];
+    let best: { name: string; score: number; because: string } | null = null;
+    for (const p of input.people) {
+      if (!p.active || open(p.name) >= input.perPerson) continue;
+      if (input.requests.some((r) => r.status === "dismissed" && r.to === p.name && r.clause === id)) continue;
+      const lines = [...p.knows, p.does];
+      const hits = lines.map((l) => ({ l, n: tests.filter((t) => t.test(l)).length })).filter((h) => h.n).sort((a, b) => b.n - a.n);
+      // The clause's own task often names who should do it ("have the supervisor ..."); that is the strongest hint.
+      const role = p.role.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const named = Boolean(role) && new RegExp(`\\b${role}\\b`).test(c.task.how.toLowerCase());
+      const score = hits.length + (named ? 2 : 0) + (c.needsLeadership && /owner/i.test(p.role) ? 1 : 0);
+      const because = named ? `the task for this clause names the ${p.role.toLowerCase()}` : hits.length ? `profile says "${clip(hits[0].l)}"` : `${p.role}, and this clause needs a decision by top management`;
+      if (score > (best?.score ?? 0)) best = { name: p.name, score, because };
+    }
+    if (!best) continue;
+    out.push({
+      to: best.name,
+      clause: id,
+      question: c.task.how,
+      why: `Nothing in the dump covers ${c.id} ${c.title} yet. An auditor expects: ${c.expects}`,
+      whyThem: `Matched by keyword: ${best.because}.`,
+    });
+  }
+  return out;
+}

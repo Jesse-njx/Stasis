@@ -195,7 +195,10 @@ const riversidePeople = (): Person[] => [
   person(3, "Jamal Ortiz", "Operator", "Sets up and runs the CNC lathes, mostly BRK-220 brackets. Does in-process measurement and fills in first-article sheets.", ["BRK-220 setups", "in-process and first-article measurements", "tool wear and insert changes"], "On the floor with a phone; short text answers or photos."),
   person(4, "Ravi Patel", "Operator", "Runs the mills and does machine maintenance: coolant, way lube, filters. Keeps the maintenance whiteboard.", ["machine maintenance", "the mills", "SHF-104 shafts"], "On the floor with a phone; short text answers or photos."),
   person(5, "Kayla Wu", "Office", "Handles invoices, purchase orders, shipping paperwork and filing. Keeps the training sign-in sheets and supplier paperwork.", ["invoices and delivery notes", "material certificates", "training records", "shipping and returns figures"], "At a desk with email and the filing cabinets."),
+  // The outside consultant runs Stasis for the shop: roster, logins, the agent. The owner signs, not the consultant.
+  person(6, "Priya Nair", "Quality consultant", "External ISO 9001 consultant engaged to get the shop certified. Sets up Stasis, keeps the roster and logins, reviews drafts before the owner signs. Visits about once a week.", ["what an auditor will ask for", "procedure and document structure", "internal audit and management review"], "Email; on site about once a week."),
 ];
+const DEMO_ADMIN_ROLES = new Set(["Owner", "Quality consultant"]);
 
 type Tenant = { id: string; dir: string; db: Db; timer: NodeJS.Timeout | null; rows: Record<string, Map<string, string>> };
 const tenants = new Map<string, Tenant>();
@@ -487,10 +490,16 @@ function boot() {
   // The demo client gets a login per person. They can sign in with STASIS_DEMO_PASSWORD when it is set.
   const demo = tenants.get("riverside")!;
   if (demo.db.tenant.demo) {
+    // A demo store saved before a persona was added gets that persona, so every demo login exists.
+    const missing = riversidePeople().filter((p) => !demo.db.people.some((x) => x.name === p.name));
+    if (missing.length) {
+      for (const p of missing) demo.db.people.push({ ...p, id: `P-${String(++demo.db.seq.person).padStart(3, "0")}` });
+      flush(demo);
+    }
     for (const p of demo.db.people) {
       const email = `${p.name.split(" ")[0].toLowerCase()}@riverside.demo`;
       const have = users.forPerson("riverside", p.id);
-      if (!have && !users.emailTaken(email)) users.set("riverside", p.id, email, process.env.STASIS_DEMO_PASSWORD || null, p.role === "Owner");
+      if (!have && !users.emailTaken(email)) users.set("riverside", p.id, email, process.env.STASIS_DEMO_PASSWORD || null, DEMO_ADMIN_ROLES.has(p.role));
       else if (have && process.env.STASIS_DEMO_PASSWORD && !have.hasPassword) users.set("riverside", p.id, have.email, process.env.STASIS_DEMO_PASSWORD, have.isAdmin);
     }
   }

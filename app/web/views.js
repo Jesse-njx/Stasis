@@ -59,36 +59,83 @@ function requestCard(r, mine) {
   </article>`;
 }
 
+// ISO 9001 clauses 4-10 follow Plan-Do-Check-Act; the board is laid out the same way.
+const PDCA = [
+  { key: "plan", label: "Plan", groups: ["4", "5", "6"], note: "Context, leadership, risks, objectives" },
+  { key: "do", label: "Do", groups: ["7", "8"], note: "People, gauges, documents, the work" },
+  { key: "check", label: "Check", groups: ["9"], note: "Measure, audit, review" },
+  { key: "act", label: "Act", groups: ["10"], note: "Fix causes, improve" },
+];
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// A donut of the clause statuses with the readiness score in the middle.
+function ring(r) {
+  const total = r.covered + r.partial + r.gap + r.na || 1;
+  const C = 2 * Math.PI * 52;
+  let off = 0;
+  const arcs = ["covered", "partial", "gap", "na"]
+    .filter((k) => r[k])
+    .map((k) => {
+      const len = (r[k] / total) * C;
+      const arc = `<circle class="arc ${k}" r="52" cx="64" cy="64" stroke-dasharray="${Math.max(len - 2, 0.1)} ${C}" stroke-dashoffset="${-off}"></circle>`;
+      off += len;
+      return arc;
+    })
+    .join("");
+  return `<svg class="ring" viewBox="0 0 128 128" role="img" aria-label="Audit readiness ${r.percent} percent"><circle class="track" r="52" cx="64" cy="64"></circle><g transform="rotate(-90 64 64)">${arcs}</g>
+    <text x="64" y="66" class="ring-pct">${r.percent}<tspan class="ring-unit">%</tspan></text><text x="64" y="86" class="ring-sub">ready</text></svg>`;
+}
+
+function tile(c) {
+  const st = statusOf(c);
+  const n = new Set(c.evidence.map((e) => e.item)).size;
+  const asks = c.requests.filter((q) => q.status === "open").length;
+  return `<button class="tile ${st}" data-act="open-clause" data-id="${esc(c.id)}">
+    <span class="tile-top"><span class="num">${esc(c.id)}</span>${c.needsLeadership ? `<span class="lead" title="Needs a document approved by management">sign</span>` : ""}</span>
+    <span class="title">${esc(c.title)}</span>
+    <span class="foot"><i class="dot ${st}"></i>${st === "none" ? "not assessed" : esc(LABEL[st])} · ${plural(n, "source")}${asks ? ` · ${asks} asked` : ""}${c.assessment?.adjusted ? ` · <b title="${esc(c.assessment.adjusted)}">rule</b>` : ""}</span>
+  </button>`;
+}
+
 function map(s) {
   if (!s.items.length)
     return empty(
       "Nothing has been dumped yet",
       "Stasis starts from whatever the shop already has: photos of travelers, emails, spreadsheets, texts, half-finished procedures. Nobody sorts anything.",
-      `<p><a class="btn primary" href="#/inbox">Go to the inbox</a> ${s.tenant.demo ? `<button class="btn" data-act="demo">Load the Riverside demo dump</button>` : ""}</p>`,
+      `<p><a class="btn primary" href="#/inbox">Go to the inbox</a> ${s.tenant.demo && me().isAdmin ? `<button class="btn" data-act="demo">Load the Riverside demo dump</button>` : ""}</p>`,
     );
   const r = s.readiness;
   const total = r.covered + r.partial + r.gap + r.na || 1;
   const bar = ["covered", "partial", "gap", "na"].map((k) => `<span class="${k}" style="width:${(r[k] / total) * 100}%"></span>`).join("");
   const overdue = s.gauges.filter((g) => g.overdue);
-  const groups = Object.entries(s.groups)
-    .map(([g, title]) => {
-      const tiles = s.clauses
-        .filter((c) => c.group === g)
-        .map((c) => {
-          const st = statusOf(c);
-          const n = new Set(c.evidence.map((e) => e.item)).size;
-          const asks = c.requests.filter((q) => q.status === "open").length;
-          return `<button class="tile ${st}" data-act="open-clause" data-id="${esc(c.id)}">
-            <span class="num">${esc(c.id)}</span><span class="title">${esc(c.title)}</span>
-            <span class="foot">${st === "none" ? "not assessed" : esc(LABEL[st])} · ${n} source${n === 1 ? "" : "s"}${asks ? ` · ${asks} asked` : ""}${c.assessment?.adjusted ? " · rule applied" : ""}</span>
-          </button>`;
-        })
-        .join("");
-      return `<section class="group"><h3><b>${esc(g)}</b> ${esc(title)}</h3><div class="tiles">${tiles}</div></section>`;
-    })
-    .join("");
+  const pending = s.decisions.filter((d) => d.status === "pending");
+  const asking = s.requests.filter((q) => q.status === "open");
+  const filed = s.items.filter((i) => i.status === "done");
+  const quotes = filed.reduce((n, i) => n + (i.artifact?.evidence.length ?? 0), 0);
+  const withEvidence = s.clauses.filter((c) => c.evidence.length).length;
+  const signed = s.decisions.filter((d) => d.status === "approved").length;
+  const working = s.busy.jobs.length;
+
+  const kpi = (label, value, sub, href, tone = "") => `<a class="kpi ${tone}" ${href ? `href="${href}"` : ""}><span class="kpi-label">${label}</span><span class="kpi-value">${value}</span><span class="kpi-sub">${sub}</span></a>`;
+  const stage = (n, label, sub, on) => `<li class="${on ? "on" : ""}"><span class="stage-n">${n}</span><span class="stage-label">${label}</span><span class="stage-sub">${sub}</span></li>`;
+
+  const board = PDCA.map((p) => {
+    const cs = s.clauses.filter((c) => p.groups.includes(c.group));
+    const ready = cs.filter((c) => ["covered", "na"].includes(statusOf(c))).length;
+    const mini = ["covered", "partial", "gap", "na"].map((k) => `<span class="${k}" style="flex:${cs.filter((c) => statusOf(c) === k).length}"></span>`).join("");
+    const groups = p.groups
+      .map((g) => `<div class="pdca-group"><h4><b>${esc(g)}</b> ${esc(s.groups[g])}</h4><div class="tiles">${s.clauses.filter((c) => c.group === g).map(tile).join("")}</div></div>`)
+      .join("");
+    return `<section class="pdca ${p.key}"><header><span class="pdca-label">${p.label}</span><span class="pdca-count">${ready} of ${cs.length} ready</span></header><p class="pdca-note">${p.note}</p><div class="mini">${mini}</div>${groups}</section>`;
+  }).join("");
+
+  const attention = [
+    ...pending.slice(0, 4).map((d) => `<li><span class="chip">sign</span><a href="#/decisions">${esc(d.title)}</a><span class="meta">Clause ${esc(d.clause)}</span></li>`),
+    ...asking.slice(0, 4).map((q) => `<li><span class="chip ok">ask</span><a href="#/inbox">${esc(q.question)}</a><span class="meta">${esc(q.to)} · clause ${esc(q.clause)}</span></li>`),
+  ];
+
   const gauges = s.gauges.length
-    ? `<section class="panel"><h2>Gauge register <span class="meta">built from ${new Set(s.gauges.flatMap((g) => g.sources)).size} submissions</span></h2>
+    ? `<section class="panel"><h2>Gauge register <span class="meta">built from ${plural(new Set(s.gauges.flatMap((g) => g.sources)).size, "submission")}</span></h2>
         <div class="table-wrap"><table><thead><tr><th>Gauge</th><th>Type</th><th>Last calibrated</th><th>Due</th><th>Cert</th><th>Status</th><th>Sources</th></tr></thead><tbody>
         ${s.gauges
           .map(
@@ -98,17 +145,43 @@ function map(s) {
           .join("")}
         </tbody></table></div></section>`
     : "";
-  return `<section class="summary">
-      <div class="score"><span class="pct">${r.percent}<small>%</small></span><span class="meta">audit readiness</span></div>
-      <div class="summary-main">
-        <div class="bar">${bar}</div>
-        <p class="legend"><span class="dot covered"></span>${r.covered} covered <span class="dot partial"></span>${r.partial} partial <span class="dot gap"></span>${r.gap} gaps <span class="dot na"></span>${r.na} not applicable</p>
-        <p class="meta">${s.items.length} submissions · last checked ${esc(when(s.assessedAt)) || "never"}${s.assessError ? ` · <span class="err">${esc(s.assessError)}</span>` : ""}</p>
+
+  return `<section class="dash-head">
+      <div class="score-card">
+        ${ring(r)}
+        <div class="score-main">
+          <h2>${esc(s.tenant.name)} <span class="meta">ISO 9001:2015 readiness</span></h2>
+          <div class="bar">${bar}</div>
+          <p class="legend"><span class="dot covered"></span>${r.covered} covered <span class="dot partial"></span>${r.partial} partial <span class="dot gap"></span>${r.gap} gaps <span class="dot na"></span>${r.na} not applicable</p>
+          <p class="meta">Last checked ${esc(when(s.assessedAt)) || "never"}${working ? ` · <span class="pulse">agent working on ${plural(working, "job")}</span>` : ""}${s.assessError ? ` · <span class="err">${esc(s.assessError)}</span>` : ""}</p>
+          <div class="summary-actions"><button class="btn" data-act="assess">Re-check now</button><a class="btn" href="${esc(url("/api/audit-pack.md"))}">Download readiness pack</a></div>
+        </div>
       </div>
-      <div class="summary-actions"><button class="btn" data-act="assess">Re-check now</button><a class="btn" href="${esc(url("/api/audit-pack.md"))}">Download readiness pack</a></div>
+      <div class="kpis">
+        ${kpi("Awaiting sign-off", pending.length, pending.length ? "decisions only a person can make" : "nothing waiting", "#/decisions", pending.length ? "warn" : "")}
+        ${kpi("Questions out", asking.length, asking.length ? `to ${plural(new Set(asking.map((q) => q.to)).size, "person", "people")}` : "no open requests", "#/inbox")}
+        ${kpi("Overdue gauges", overdue.length, overdue.length ? overdue.map((g) => esc(g.gauge_id)).join(", ") : "all in date", "", overdue.length ? "bad" : "good")}
+        ${kpi("Verified quotes", quotes, `from ${plural(filed.length, "submission")}`, "#/vault")}
+      </div>
     </section>
     ${overdue.length ? `<p class="alert">Overdue calibration: ${overdue.map((g) => `<b>${esc(g.gauge_id)}</b> (due ${esc(g.due)})`).join(", ")}. Parts measured with an overdue gauge are a likely audit finding.</p>` : ""}
-    ${groups}${gauges}`;
+    <div class="flow-row">
+      <section class="panel flow">
+        <h2>From dump to audit-ready <span class="meta">every number is live</span></h2>
+        <ol class="pipeline">
+          ${stage(s.items.length, "Dumped", "raw files, notes, recordings", s.items.some((i) => i.status === "queued"))}
+          ${stage(filed.length, "Filed", "read and classified by the agent", s.items.some((i) => i.status === "processing"))}
+          ${stage(quotes, "Quoted", "evidence checked word for word", false)}
+          ${stage(`${withEvidence}/${s.clauses.length}`, "Mapped", "clauses with evidence", working > 0)}
+          ${stage(signed, "Signed", "decisions owned by a person", pending.length > 0)}
+        </ol>
+      </section>
+      <section class="panel attention"><h2>Waiting on a person <span class="meta">${pending.length + asking.length}</span></h2>
+        ${attention.length ? `<ul class="att">${attention.join("")}</ul>` : `<p class="meta">Nothing. The agent raises a decision or a question when only a person can close a gap.</p>`}
+      </section>
+    </div>
+    <div class="board">${board}</div>
+    ${gauges}`;
 }
 
 function clause(c) {
@@ -145,8 +218,14 @@ function inbox(s) {
   const mine = s.requests.filter((r) => r.status === "open" && r.to === me);
   const others = s.requests.filter((r) => !(r.status === "open" && r.to === me));
   const items = [...s.items].reverse();
+  // What the agent is asking this person comes first when there is anything: on a phone it is the reason they opened the page.
+  const asking = `<div class="panel asking ${mine.length ? "has" : ""}">
+        <h2>Stasis is asking ${esc(me)} <span class="meta">${mine.length} open</span></h2>
+        ${mine.length ? mine.map((r) => requestCard(r, true)).join("") : `<p class="meta">Nothing right now. When the agent finds a gap only you can close, the question shows up here.</p>`}
+      </div>`;
   return `<div class="cols">
     <section>
+      ${mine.length ? asking : ""}
       <div class="drop big">
         <h2>Dump anything</h2>
         <p>Photos, videos, emails, spreadsheets, scanned travelers, half-written procedures. Drop them here as they are, or walk the floor with your phone and talk.</p>
@@ -157,10 +236,7 @@ function inbox(s) {
         <textarea data-keep="note" rows="3" placeholder="e.g. We check first parts on every setup but nobody writes it down except on the traveler."></textarea>
         <p><button class="btn" data-act="note">Add note as ${esc(me)}</button></p>
       </div>
-      <div class="panel">
-        <h2>Stasis is asking ${esc(me)} <span class="meta">${mine.length} open</span></h2>
-        ${mine.length ? mine.map((r) => requestCard(r, true)).join("") : `<p class="meta">Nothing right now. When the agent finds a gap only you can close, the question shows up here.</p>`}
-      </div>
+      ${mine.length ? "" : asking}
       ${others.length ? `<details class="panel"><summary>Other requests (${others.length})</summary>${others.map((r) => requestCard(r, false)).join("")}</details>` : ""}
     </section>
     <section class="panel">
