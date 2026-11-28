@@ -5,7 +5,7 @@ export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const LABEL = { covered: "Covered", partial: "Partial", gap: "Gap", na: "N/A", none: "" };
 
-export const ui = { state: null, openClause: null, vaultPath: null, vaultTree: null, vaultText: null, dirs: new Map(), tenant: null, tenants: [], editPerson: null };
+export const ui = { state: null, openClause: null, vaultPath: null, vaultTree: null, vaultText: null, dirs: new Map(), tenant: null, tenants: [], editPerson: null, declining: null };
 let lastJson = "";
 
 export const actor = () => $("who").value;
@@ -144,10 +144,12 @@ document.addEventListener("click", async (ev) => {
       if (!el.value.trim()) return toast("Type a sentence, or attach a file instead.");
       await upload([], d.id, el.value);
       el.value = "";
-    } else if (d.act === "dismiss") {
-      const note = prompt("Optional: who would know instead, or why can't this be answered?", "");
-      if (note === null) return;
+    } else if (d.act === "dismiss-open") ui.declining = d.id;
+    else if (d.act === "dismiss-cancel") ui.declining = null;
+    else if (d.act === "dismiss") {
+      const note = document.querySelector(`[data-keep="decline-${CSS.escape(d.id)}"]`)?.value ?? "";
       await post(`/api/requests/${d.id}/dismiss`, { by: actor(), note });
+      ui.declining = null;
       toast("Declined. The next check will look for someone else to ask.");
     } else if (d.act === "person-edit") ui.editPerson = d.id;
     else if (d.act === "person-cancel") ui.editPerson = null;
@@ -159,27 +161,18 @@ document.addEventListener("click", async (ev) => {
       toast(d.active === "false" ? "Removed from the roster. Their history is kept." : "Profile saved. The agent uses it from the next check.");
     } else if (d.act === "note-decide") await post(`/api/notes/${d.id}`, { action: d.action, by: actor() });
     else if (d.act === "new-client") {
-      const name = prompt("Company name of the new client");
-      if (!name) return;
-      const owner = prompt("Name of its owner or quality lead (the first person on the roster)");
-      if (!owner) return;
-      const t = await post("/api/tenants", { name, owner });
+      $("client-dialog").showModal();
+      return;
+    } else if (d.act === "client-cancel") {
+      $("client-dialog").close();
+      return;
+    } else if (d.act === "client-create") {
+      const name = $("client-name").value.trim();
+      const owner = $("client-owner").value.trim();
+      if (!name || !owner) return toast("Enter the company name and the first person on its roster.");
+      const t = await post("/api/tenants", { name, owner, role: $("client-role").value.trim() });
       location.search = `?t=${encodeURIComponent(t.id)}`;
       return;
-    }
-    else if (d.act === "demo") {
-      const out = await post("/api/demo");
-      toast(out.added ? `${out.added} messy files dumped from Riverside Precision Machining.` : "Demo files are already loaded.");
-    } else if (d.act === "assess") {
-      await post("/api/assess");
-      toast("Check queued.");
-    } else if (d.act === "reset") {
-      if (!confirm("Delete every submission, decision, request and document?")) return;
-      await post("/api/reset");
-      Object.assign(ui, { openClause: null, vaultPath: null, vaultText: null });
-    } else if (d.act === "vault-open") {
-      ui.vaultPath = d.path;
-      await loadVault();
     }
   } catch (err) {
     toast(err.message);

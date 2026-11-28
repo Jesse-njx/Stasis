@@ -6,7 +6,8 @@
   "description": "Stasis MVP: dump everything, get an ISO 9001 readiness map with evidence, gaps and sign-offs.",
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.ts",
-    "dev": "node --env-file-if-exists=.env --watch server/index.ts"
+    "dev": "node --env-file-if-exists=.env --watch server/index.ts",
+    "state": "node scripts/state.mjs"
   },
   "engines": {
     "node": ">=23.6"

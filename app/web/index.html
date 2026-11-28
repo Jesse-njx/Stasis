@@ -24,6 +24,16 @@
 
     <aside id="drawer" class="drawer" hidden><div class="drawer-inner" id="drawer-inner"></div></aside>
     <div id="scrim" class="scrim" hidden></div>
+    <dialog id="client-dialog" class="dialog">
+      <h2>New client</h2>
+      <p class="meta">Each client gets its own submissions, staff roster and vault. Nothing is shared between clients.</p>
+      <div class="form">
+        <label class="wide">Company name<input id="client-name" placeholder="e.g. Acme Tooling Ltd" /></label>
+        <label>Owner or quality lead<input id="client-owner" placeholder="First and last name" /></label>
+        <label>Their role<input id="client-role" placeholder="Owner" /></label>
+      </div>
+      <footer><button class="btn primary" data-act="client-create">Create client</button><button class="btn" data-act="client-cancel">Cancel</button></footer>
+    </dialog>
     <div id="toast" class="toast" hidden></div>
     <input id="file" type="file" multiple hidden />
     <script type="module" src="app.js"></script>

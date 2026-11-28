@@ -38,8 +38,14 @@ function requestCard(r, mine) {
              <textarea data-keep="answer-${esc(r.id)}" rows="2" placeholder="Answer in a sentence, or drop a photo or file here. No formatting needed."></textarea>
              <footer><button class="btn primary" data-act="answer" data-id="${esc(r.id)}">Send answer</button>
              <button class="btn" data-act="pick" data-id="${esc(r.id)}">Attach a file</button>
-             <button class="btn ghost" data-act="dismiss" data-id="${esc(r.id)}">Not me / can't answer</button></footer>
-           </div>`
+             <button class="btn ghost" data-act="dismiss-open" data-id="${esc(r.id)}">Not me / can't answer</button></footer>
+           </div>
+           ${
+             ui.declining === r.id
+               ? `<div class="decline"><textarea data-keep="decline-${esc(r.id)}" rows="2" placeholder="Optional: who would know instead, or why this can't be answered."></textarea>
+                  <footer><button class="btn" data-act="dismiss" data-id="${esc(r.id)}">Decline this request</button><button class="btn ghost" data-act="dismiss-cancel">Cancel</button></footer></div>`
+               : ""
+           }`
         : r.answerItems.length
           ? `<p class="meta">Answered in ${sources(r.answerItems)}</p>`
           : ""

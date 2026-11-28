@@ -14,6 +14,13 @@ Requires Node 22.18+ (it runs the TypeScript sources directly). "Load the Rivers
 
 Without `LLM_API_KEY` (or with `STASIS_AI=0`) Stasis runs offline on keyword heuristics, so the whole flow can be shown with no model.
 
+To keep a prepared state (for example before a demo) and get back to it later:
+
+```bash
+npm run state -- save demo
+npm run state -- restore demo   # stop the server first
+```
+
 ## Layout
 
 ```
@@ -70,6 +77,8 @@ The agent never runs free. The host gives it one job at a time:
 - **intake**: read new submissions, record what each one is and which clauses it is evidence for
 - **assess**: grade every clause, propose decisions, ask the right staff for missing information, and suggest profile notes
 - **draft**: write a document for one clause from the evidence, to be signed by a person
+
+A job that fails because the model endpoint stalls or drops the call is retried automatically, up to three attempts; an intake retry covers only the submissions not filed yet. An assessment always waits until every intake job of its client is through.
 
 Staff requests show up in the named person's inbox. An answer (text or file) is just another submission and goes through intake again. An assessment also runs daily, so gaps keep being chased.
 

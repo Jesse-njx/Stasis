@@ -138,7 +138,8 @@ api.post("/requests/:id/dismiss", T((req, res) => {
   r.dismissNote = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 300) : "";
   r.closedAt = new Date().toISOString();
   audit("rule", `${who(req.body?.by)} declined ${r.id}${r.dismissNote ? `: ${r.dismissNote}` : ""}`);
-  // The next assessment sees the decline and can pick someone else from the profiles.
+  // The next check sees the decline and can pick someone else from the profiles.
+  agent.touch(r.clause);
   agent.enqueue("assess");
   res.json(r);
 }));
@@ -167,7 +168,7 @@ api.post("/reset", T(async (_req, res) => {
 }));
 
 api.post("/assess", T((_req, res) => {
-  agent.enqueue("assess");
+  agent.enqueue("assess", { full: true });
   res.json({ ok: true });
 }));
 
@@ -211,6 +212,7 @@ api.post("/decisions/:id", T((req, res) => {
   if (action !== "approve" && action !== "reject") return fail(res, 400, "Action must be approve or reject.");
   try {
     const d = domain.decide(req.params.id, action, who(req.body?.by));
+    agent.touch(d.clause);
     if (d.effect.type !== "none") agent.enqueue("assess");
     else vault.rebuildVault();
     res.json(d);
@@ -297,7 +299,7 @@ const DAY = 24 * 60 * 60 * 1000;
 setInterval(() => {
   for (const t of tenantIds())
     inTenant(t, () => {
-      if (db.items.length && db.assessedAt && Date.now() - Date.parse(db.assessedAt) > DAY) agent.enqueue("assess");
+      if (db.items.length && db.assessedAt && Date.now() - Date.parse(db.assessedAt) > DAY) agent.enqueue("assess", { full: true });
     });
 }, 60 * 60 * 1000).unref();
 

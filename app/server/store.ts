@@ -39,6 +39,7 @@ export type Item = {
   error?: string;
   artifact?: Artifact;
   requestId?: string; // set when this submission answers a staff request
+  assessed?: boolean; // an assessment has already taken this submission into account
 };
 export type Assessment = {
   clause: string;
@@ -121,6 +122,7 @@ export type Job = {
   refused: number;
   error?: string;
   note?: string;
+  attempt?: number; // 2 or 3 when this job is an automatic retry
 };
 export type AuditEntry = {
   at: string;
@@ -145,6 +147,8 @@ export type Db = {
   seq: { item: number; decision: number; doc: number; request: number; job: number; person: number; note: number };
   assessedAt: string | null;
   assessError: string | null;
+  focus: string[]; // clauses touched by a human action since the last check
+  fullCheck: boolean; // the next check must cover every clause
 };
 
 const emptySeq = () => ({ item: 0, decision: 0, doc: 0, request: 0, job: 0, person: 0, note: 0 });
@@ -163,6 +167,8 @@ const empty = (tenant: TenantInfo, people: Person[] = []): Db => ({
   seq: { ...emptySeq(), person: people.length },
   assessedAt: null,
   assessError: null,
+  focus: [],
+  fullCheck: false,
 });
 
 const person = (n: number, name: string, role: string, does: string, knows: string[], reach: string): Person => ({ id: `P-${String(n).padStart(3, "0")}`, name, role, does, knows, reach, active: true });
@@ -217,6 +223,7 @@ function mount(id: string, fresh?: Db) {
     data.people = data.people.map((p, i) => ({ id: `P-${String(i + 1).padStart(3, "0")}`, does: "", knows: [], reach: "", active: true, ...p }));
     data.seq.person = Math.max(data.seq.person, data.people.length);
     for (const r of data.requests) r.whyThem ??= "";
+    if (data.assessedAt) for (const it of data.items) if (it.status === "done" && it.at <= data.assessedAt) it.assessed ??= true;
     // Anything mid-flight when the server stopped goes back in the queue.
     for (const it of data.items) if (it.status === "processing") it.status = "queued";
     data.jobs = data.jobs.filter((j) => j.status === "done" || j.status === "error");

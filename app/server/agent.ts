@@ -43,6 +43,7 @@ export const agent = {
 
 const token = crypto.randomBytes(24).toString("hex");
 const JOB_TIMEOUT_MS = Number(env.STASIS_JOB_TIMEOUT_MS) || 8 * 60_000;
+const MAX_ATTEMPTS = 3;
 let port = 0;
 let harness: DeepSeekHarness | null = null;
 
@@ -99,20 +100,45 @@ Most submissions support one to four clauses; do not stretch. Evidence is "stron
 ${parts.join("\n\n")}`;
 }
 
-function assessPrompt() {
+// After a small change (an answer, a note, a decision) only the clauses it touches are judged again.
+// A full check runs the first time, on request, daily, and whenever more than a few submissions arrive.
+function focusForNextCheck(): string[] | null {
+  const fresh = db.items.filter((i) => i.status === "done" && !i.assessed);
+  if (db.fullCheck || !db.assessments.length || fresh.length > 3) return null;
+  const touched = [
+    ...db.focus,
+    ...fresh.flatMap((i) => [...(i.artifact?.evidence.map((e) => e.clause) ?? []), ...(i.artifact?.flags.map((f) => f.clause) ?? []), db.requests.find((r) => r.id === i.requestId)?.clause ?? ""]),
+  ];
+  const focus = [...new Set(touched)].filter((c) => clauseById(c) && !db.na.includes(c));
+  return focus.length ? focus : null;
+}
+export const touch = (clause: string) => void db.focus.push(clause);
+
+function assessPrompt(focus: string[] | null) {
   const artifacts = db.items.filter((i) => i.artifact).map((i) => ({ id: i.id, file: i.filename, submitted_by: i.by, ...i.artifact }));
   const gauges = domain.gaugeRegister().map(({ sources, ...g }) => ({ ...g, sources }));
   const decided = db.decisions.filter((d) => d.status !== "pending").map((d) => ({ title: d.title, clause: d.clause, outcome: d.status, by: d.decidedBy }));
   const open = db.requests.filter((r) => r.status === "open").map((r) => ({ to: r.to, clause: r.clause, question: r.question }));
   return `Job: assess. Today is ${domain.today()}.
-Judge every clause in the catalog and write the work that remains.
+${
+  focus
+    ? `Something small changed. Judge ONLY these clauses again: ${focus.join(", ")}. Every other clause keeps its current assessment; the host refuses changes to them. New since the last check: ${
+        db.items
+          .filter((i) => i.status === "done" && !i.assessed)
+          .map((i) => i.id)
+          .join(", ") || "a decision by a person"
+      }. Current assessments of those clauses: ${JSON.stringify(db.assessments.filter((a) => focus.includes(a.clause)).map((a) => ({ clause: a.clause, status: a.status, missing: a.missing })))}
 
-1. Call stasis_set_assessments (one call with all clauses, or a few calls) so that every clause has a status.
+1. Call stasis_set_assessments once with exactly those clauses.`
+    : `Judge every clause in the catalog and write the work that remains.
+
+1. Call stasis_set_assessments (one call with all clauses, or a few calls) so that every clause has a status.`
+}
    - A status other than "gap" needs sources: submission ids whose filed evidence supports that clause.
    - A clause that requires a decision by top management cannot be "covered" without an approved document.
    - Tasks must be things someone on the floor could do today: photograph this, forward that, record a voice note about X.
 2. Call stasis_propose_decision for judgment calls only a person with authority can make (at most ${policy.limits.decisionsPerJob}). Do not repeat a decision already made. The host raises overdue-gauge decisions itself; do not duplicate those.
-3. Call stasis_ask_employee for the few questions whose answers would close the most important gaps (at most ${policy.limits.requestsPerJob}).
+3. Call stasis_ask_employee for the few questions whose answers would close the most important gaps (at most ${focus ? 2 : policy.limits.requestsPerJob}${focus ? ", and only if the new material leaves a concrete follow-up" : ""}).
    - Choose the recipient from the staff profiles below: match the question to what the person does and what they are the best source for, then to what they submitted or are named in. A job title alone is not a reason.
    - Say in why_them which part of their profile made you pick them. If no profile fits, ask the person whose profile says they assign or approve the work, and set confident to false.
    - Phrase the request for how that person can be reached: someone on the floor with a phone can send a photo or one sentence; someone at a desk can forward a document.
@@ -237,6 +263,7 @@ type Running = {
   proposals: domain.Proposal[];
   texts: Map<string, string>;
   requests: number;
+  focus: string[] | null;
   notes: number;
   drafted: boolean;
 };
@@ -245,10 +272,11 @@ let pumping = false;
 // Jobs from every tenant wait in one line. A job carries its tenant; the agent never names one.
 const queue: { tenant: string; id: string }[] = [];
 
-export function enqueue(type: Job["type"], opts: { items?: string[]; clause?: string } = {}) {
+export function enqueue(type: Job["type"], opts: { items?: string[]; clause?: string; attempt?: number; front?: boolean; full?: boolean } = {}) {
+  if (opts.full) db.fullCheck = true;
   if (type === "assess" && db.jobs.some((j) => j.type === "assess" && j.status === "queued")) return;
-  db.jobs.push({ id: nextId("job"), type, items: opts.items ?? [], clause: opts.clause, status: "queued", createdAt: new Date().toISOString(), calls: 0, refused: 0 });
-  queue.push({ tenant: tenantId(), id: db.jobs.at(-1)!.id });
+  db.jobs.push({ id: nextId("job"), type, items: opts.items ?? [], clause: opts.clause, status: "queued", createdAt: new Date().toISOString(), calls: 0, refused: 0, ...(opts.attempt ? { attempt: opts.attempt } : {}) });
+  queue[opts.front ? "unshift" : "push"]({ tenant: tenantId(), id: db.jobs.at(-1)!.id });
   if (db.jobs.length > 200) db.jobs.splice(0, db.jobs.filter((j) => j.status === "done" || j.status === "error").length > 150 ? 50 : 0);
   save();
   void pump();
@@ -278,6 +306,11 @@ async function pump() {
   try {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { tenant, id } = next;
+      // An assessment waits until every intake job of its tenant is through, so it judges the whole dump.
+      if (inTenant(tenant, () => db.jobs.find((j) => j.id === id)?.type === "assess" && queue.some((q) => q.tenant === tenant && db.jobs.find((j) => j.id === q.id)?.type === "intake"))) {
+        queue.push(next);
+        continue;
+      }
       // Everything a job touches resolves inside its own tenant, including the agent's tool calls.
       await inTenant(tenant, async () => {
         const job = db.jobs.find((j) => j.id === id && j.status === "queued");
@@ -293,8 +326,20 @@ async function pump() {
         } catch (err) {
           job.status = "error";
           job.error = err instanceof Error ? err.message : String(err);
-          if (job.type === "assess") db.assessError = job.error;
-          for (const it of db.items.filter((i) => job.items.includes(i.id) && i.status === "processing")) Object.assign(it, { status: "error", error: job.error });
+          const left = db.items.filter((i) => job.items.includes(i.id) && i.status === "processing");
+          // The model endpoint stalls or drops calls now and then. Such a job is tried again, twice at most,
+          // and an intake retry covers only the submissions that were not filed yet.
+          const attempt = job.attempt ?? 1;
+          const upstream = aiEnabled && agent.status !== "locked" && /run failed|did not finish in time/.test(job.error);
+          if (upstream && attempt < MAX_ATTEMPTS && (job.type !== "intake" || left.length)) {
+            job.note = `Model endpoint problem; retrying (attempt ${attempt + 1} of ${MAX_ATTEMPTS}).`;
+            for (const it of left) it.status = "queued";
+            await new Promise((r) => setTimeout(r, 5000 * attempt));
+            enqueue(job.type, { items: left.map((i) => i.id), clause: job.clause, attempt: attempt + 1, front: true });
+          } else {
+            if (job.type === "assess") db.assessError = job.error;
+            for (const it of left) Object.assign(it, { status: "error", error: job.error });
+          }
         }
         job.endedAt = new Date().toISOString();
         agent.current = agent.currentTenant = null;
@@ -311,7 +356,7 @@ async function pump() {
 async function runWithAgent(job: Job) {
   const h = await ensureHarness();
   const items = db.items.filter((i) => job.items.includes(i.id));
-  running = { job, proposed: new Map(), proposals: [], texts: new Map(), requests: 0, notes: 0, drafted: false };
+  running = { job, proposed: new Map(), proposals: [], texts: new Map(), requests: 0, focus: null, notes: 0, drafted: false };
   let prompt: string | { type: string; [k: string]: unknown }[];
 
   if (job.type === "intake") {
@@ -333,7 +378,11 @@ async function runWithAgent(job: Job) {
     if (!live.length) return;
     const text = intakePrompt(live, running.texts);
     prompt = blocks.length ? [{ type: "text", text }, ...blocks] : text;
-  } else if (job.type === "assess") prompt = assessPrompt();
+  } else if (job.type === "assess") {
+    running.focus = focusForNextCheck();
+    if (running.focus) job.note = `Focused check: ${running.focus.join(", ")}`;
+    prompt = assessPrompt(running.focus);
+  }
   else prompt = draftPrompt(job.clause!);
 
   let timer: NodeJS.Timeout | undefined;
@@ -350,7 +399,7 @@ async function runWithAgent(job: Job) {
   if (env.STASIS_DEBUG) fs.writeFileSync(path.join(DATA_DIR, `debug-${tenantId()}-${job.id}.json`), JSON.stringify(result, null, 1));
   if (result.finishReason === "max-tokens") throw new Error("The model ran out of output budget before finishing. Lower STASIS_REASONING or submit less at once.");
   if (result.finishReason === "error") throw new Error(`The agent run failed: ${(result.finalResponse || "no detail").slice(0, 400)}`);
-  job.note = result.finalResponse?.slice(0, 300);
+  job.note = [running.focus ? `Focused check of ${running.focus.join(", ")}.` : "", result.finalResponse ?? ""].join(" ").trim().slice(0, 300);
 
   if (job.type === "intake") {
     for (const it of items.filter((i) => i.status === "processing")) Object.assign(it, { status: "error", error: "The agent finished without filing this submission. Retry it." });
@@ -359,6 +408,9 @@ async function runWithAgent(job: Job) {
     // Clauses the agent skipped keep their previous assessment rather than silently becoming gaps.
     const merged = db.assessments.filter((a) => a.status !== "na" && !running!.proposed.has(a.clause)).map((a) => ({ ...a }));
     domain.applyRules([...merged, ...running.proposed.values()], running.proposals);
+    for (const it of db.items) if (it.status === "done") it.assessed = true;
+    db.focus = [];
+    db.fullCheck = false;
   } else if (!running.drafted) throw new Error("The agent finished without saving a draft.");
   save();
 }
@@ -485,6 +537,8 @@ const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Runnin
   set_assessments(a, run) {
     const byClause = domain.evidenceByClause();
     const problems: string[] = [];
+    const outside = run.focus ? a.assessments.filter((x) => !run.focus!.includes(x.clause)).map((x) => x.clause) : [];
+    if (outside.length) refuse(`This is a focused check of ${run.focus!.join(", ")} only. Remove: ${outside.join(", ")}.`);
     for (const x of a.assessments) {
       if (x.status === "gap") continue;
       const supported = new Set((byClause[x.clause] ?? []).map((e) => e.item));
@@ -495,7 +549,7 @@ const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Runnin
     }
     if (problems.length) refuse(`Not saved. Fix these and call again:\n${problems.join("\n")}`);
     for (const x of a.assessments) run.proposed.set(x.clause, x);
-    const left = CLAUSES.filter((c) => !db.na.includes(c.id) && !run.proposed.has(c.id)).map((c) => c.id);
+    const left = CLAUSES.filter((c) => !db.na.includes(c.id) && !run.proposed.has(c.id) && (!run.focus || run.focus.includes(c.id))).map((c) => c.id);
     return `Saved ${a.assessments.length}. ${left.length ? `Still unassessed: ${left.join(", ")}.` : "Every clause is assessed."}`;
   },
 
@@ -512,7 +566,8 @@ const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Runnin
   ask_employee(a, run) {
     const person = activePeople().find((p) => p.name.toLowerCase() === a.to.toLowerCase()) ?? refuse(`"${a.to}" is not on the staff roster. Roster: ${rosterText()}.`);
     if (db.requests.some((r) => r.status === "dismissed" && r.to === person.name && r.clause === a.clause)) refuse(`${person.name} already declined a request about clause ${a.clause}. Choose someone else from the profiles.`);
-    if (run.requests >= policy.limits.requestsPerJob) refuse(`Limit reached: at most ${policy.limits.requestsPerJob} requests per assessment.`);
+    const maxRequests = run.focus ? 2 : policy.limits.requestsPerJob;
+    if (run.requests >= maxRequests) refuse(`Limit reached: at most ${maxRequests} requests in this check.`);
     const open = db.requests.filter((r) => r.status === "open" && r.to === person.name);
     if (open.some((r) => r.clause === a.clause)) refuse(`${person.name} already has an open request about clause ${a.clause}.`);
     if (open.length >= policy.limits.openRequestsPerPerson) refuse(`${person.name} already has ${open.length} open requests. Ask someone else or wait.`);
@@ -614,6 +669,13 @@ export function agentRouter() {
 
 export function init(listenPort: number) {
   port = listenPort;
-  for (const t of tenantIds()) inTenant(t, queueSubmissions);
+  for (const t of tenantIds())
+    inTenant(t, () => {
+      queueSubmissions();
+      // A check that was waiting when the server stopped is owed again: something changed after the last one.
+      const since = db.assessedAt ?? "";
+      const changed = db.items.some((i) => i.status === "done" && i.at > since) || db.requests.some((r) => (r.closedAt ?? "") > since);
+      if (db.items.some((i) => i.status === "done") && changed) enqueue("assess");
+    });
   void pump();
 }
