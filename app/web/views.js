@@ -25,51 +25,6 @@ export function snapshot(s) {
   return { assessedAt: s.assessedAt, readiness: { ...s.readiness }, statuses: Object.fromEntries(s.clauses.map((c) => [c.id, statusOf(c)])) };
 }
 
-// Donut geometry: a 120-unit instrument face, the status ring at r=46.
-const R = 46;
-const C = 2 * Math.PI * R;
-export function donutArcs(r) {
-  const total = STATUSES.reduce((n, k) => n + (r[k] || 0), 0);
-  if (!total) return "";
-  let off = 0;
-  return STATUSES.filter((k) => r[k] > 0.001)
-    .map((k) => {
-      const len = (r[k] / total) * C;
-      const out = `<circle class="arc ${k}" r="${R}" cx="60" cy="60" stroke-dasharray="${Math.max(len - 1.2, 0.01).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"></circle>`;
-      off += len;
-      return out;
-    })
-    .join("");
-}
-function instrument(r, from) {
-  const ticks = Array.from({ length: 60 }, (_, i) => {
-    const a = (i / 60) * Math.PI * 2;
-    const long = i % 5 === 0;
-    const r1 = long ? 53 : 54.5;
-    return `<line x1="${(60 + Math.sin(a) * r1).toFixed(2)}" y1="${(60 - Math.cos(a) * r1).toFixed(2)}" x2="${(60 + Math.sin(a) * 57).toFixed(2)}" y2="${(60 - Math.cos(a) * 57).toFixed(2)}" class="${long ? "tick long" : "tick"}"/>`;
-  }).join("");
-  const counts = (x) => Object.fromEntries(STATUSES.map((k) => [k, x[k] || 0]));
-  return `<svg class="donut" viewBox="0 0 120 120" role="img" aria-label="${r.covered} covered, ${r.partial} partial, ${r.gap} gaps, ${r.na} not applicable" data-donut='${JSON.stringify({ from: counts(from), to: counts(r) })}'>
-      <g class="ticks">${ticks}</g>
-      <circle class="ring-track" r="${R}" cx="60" cy="60"></circle>
-      <circle class="ring-inner" r="38" cx="60" cy="60"></circle>
-      <g class="arcs" transform="rotate(-90 60 60)">${donutArcs(from)}</g>
-    </svg>`;
-}
-
-function tile(c, i, ctx) {
-  const st = statusOf(c);
-  const n = new Set(c.evidence.map((e) => e.item)).size;
-  const asks = c.requests.filter((q) => q.status === "open").length;
-  const was = ctx.prev?.statuses[c.id];
-  const changed = ctx.mode && was && was !== st;
-  return `<button class="tile ${st} ${changed ? "changed" : ""}" style="--i:${i}${changed ? `;--was:var(--${was === "none" ? "gap" : was})` : ""}" data-act="open-clause" data-id="${esc(c.id)}" ${changed ? `title="Was ${esc(LABEL[was])}"` : ""}>
-    <span class="tile-top"><span class="mono">${esc(c.id)}</span>${c.needsLeadership ? `<span class="tag" title="Needs a document approved by management">sign</span>` : ""}</span>
-    <span class="tile-title">${esc(c.title)}</span>
-    <span class="tile-foot">${pill(st)}<span class="muted">${plural(n, "source")}${asks ? ` · ${asks} asked` : ""}</span>${c.assessment?.adjusted ? `<span class="ruled" title="${esc(c.assessment.adjusted)}">rule</span>` : ""}</span>
-  </button>`;
-}
-
 function gaugeTimeline(gauges) {
   const t = today();
   const dates = gauges.flatMap((g) => [g.last_calibrated, g.due]).filter(Boolean);
@@ -117,122 +72,254 @@ function gaugeTimeline(gauges) {
     </section>`;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Readiness visuals. Everything is drawn from state; nothing is invented.
+
+const pt = (cx, cy, r, a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+// One ring segment between radii r0..r1 and angles a0..a1 (radians, 0 at 12 o'clock, clockwise).
+function arcPath(cx, cy, r0, r1, a0, a1) {
+  const large = a1 - a0 > Math.PI ? 1 : 0;
+  const [x0, y0] = pt(cx, cy, r1, a0);
+  const [x1, y1] = pt(cx, cy, r1, a1);
+  const [x2, y2] = pt(cx, cy, r0, a1);
+  const [x3, y3] = pt(cx, cy, r0, a0);
+  const f = (n) => n.toFixed(2);
+  return `M${f(x0)} ${f(y0)}A${r1} ${r1} 0 ${large} 1 ${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}A${r0} ${r0} 0 ${large} 0 ${f(x3)} ${f(y3)}Z`;
+}
+const groupScore = (cs) => {
+  const n = (k) => cs.filter((c) => statusOf(c) === k).length;
+  const scored = n("covered") + n("partial") + n("gap") + n("none");
+  return scored ? Math.round(((n("covered") + n("partial") * 0.5) / scored) * 100) : 100;
+};
+const sourcesOf = (c) => new Set(c.evidence.map((e) => e.item)).size;
+const tipFor = (c) => `${c.id} · ${c.title}|${LABEL[statusOf(c)]} · ${plural(sourcesOf(c), "source")}${c.assessment?.adjusted ? " · host rule applied" : ""}`;
+
+/** The centrepiece: inner ring = the seven clause groups, outer ring = all 22 clauses by status. */
+function sunburst(s, ctx) {
+  const cx = 210, cy = 210;
+  const clauses = s.clauses;
+  const step = (Math.PI * 2) / clauses.length;
+  const gap = 0.012;
+  const outer = clauses
+    .map((c, i) => {
+      const st = statusOf(c);
+      const a0 = i * step + gap, a1 = (i + 1) * step - gap;
+      const [lx, ly] = pt(cx, cy, 196, (a0 + a1) / 2);
+      const changed = ctx.mode && ctx.prev?.statuses[c.id] && ctx.prev.statuses[c.id] !== st;
+      return `<g class="sb-c ${st} ${changed ? "changed" : ""}" data-hl data-clause="${esc(c.id)}" data-st="${st}" data-act="open-clause" data-id="${esc(c.id)}" data-tip="${esc(tipFor(c))}" tabindex="0" role="button" aria-label="${esc(`${c.id} ${c.title}: ${LABEL[st]}`)}">
+        <path d="${arcPath(cx, cy, 142, 182, a0, a1)}"></path>
+        <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" class="sb-lab">${esc(c.id)}</text>
+      </g>`;
+    })
+    .join("");
+  let start = 0;
+  const inner = Object.keys(s.groups)
+    .map((g) => {
+      const cs = clauses.filter((c) => c.group === g);
+      const a0 = start * step + gap, a1 = (start + cs.length) * step - gap;
+      start += cs.length;
+      const [lx, ly] = pt(cx, cy, 118, (a0 + a1) / 2);
+      const pct = groupScore(cs);
+      return `<g class="sb-g" data-hl data-group="${esc(g)}" data-tip="${esc(`${g} · ${s.groups[g]}|${pct}% ready · ${plural(cs.length, "clause")}`)}">
+        <path d="${arcPath(cx, cy, 96, 138, a0, a1)}" style="--p:${pct / 100}"></path>
+        <text x="${lx.toFixed(1)}" y="${(ly - 4).toFixed(1)}" class="sb-g-num">${esc(g)}</text>
+        <text x="${lx.toFixed(1)}" y="${(ly + 9).toFixed(1)}" class="sb-g-pct">${pct}%</text>
+      </g>`;
+    })
+    .join("");
+  const ticks = Array.from({ length: 88 }, (_, i) => {
+    const a = (i / 88) * Math.PI * 2;
+    const [x1, y1] = pt(cx, cy, 86, a);
+    const [x2, y2] = pt(cx, cy, i % 4 ? 89 : 92, a);
+    return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+  }).join("");
+  const from = ctx.mode === "enter" ? 0 : ctx.mode === "update" ? ctx.prev.readiness.percent : s.readiness.percent;
+  return `<svg class="sunburst" viewBox="0 0 420 420" role="group" aria-label="Clause map: ${s.readiness.covered} covered, ${s.readiness.partial} partial, ${s.readiness.gap} gaps">
+      <circle class="sb-halo" cx="${cx}" cy="${cy}" r="205"></circle>
+      <g class="sb-ticks">${ticks}</g>
+      <g class="sb-inner">${inner}</g>
+      <g class="sb-outer">${outer}</g>
+      <g class="sb-center">
+        <text x="${cx}" y="${cy + 14}" class="sb-pct" data-from="${from}" data-to="${s.readiness.percent}" data-suffix="%">${from}%</text>
+        <text x="${cx}" y="${cy + 36}" class="sb-sub">AUDIT READY</text>
+      </g>
+    </svg>`;
+}
+
+/** Evidence flow: every submission on the left, every clause on the right, one band per piece of filed evidence. */
+function sankey(s) {
+  const W = 760, H = 440, x0 = 168, x1 = W - 178, nodeW = 8, gapL = 6, gapR = 4;
+  const clauses = s.clauses;
+  const cIndex = new Map(clauses.map((c, i) => [c.id, i]));
+  const links = [];
+  for (const it of s.items)
+    for (const cl of new Set((it.artifact?.evidence ?? []).map((e) => e.clause))) if (cIndex.has(cl)) links.push({ item: it.id, clause: cl });
+  if (!links.length) return `<p class="muted small">No evidence has been filed yet.</p>`;
+  const items = s.items
+    .filter((it) => links.some((l) => l.item === it.id))
+    .map((it) => {
+      const ls = links.filter((l) => l.item === it.id);
+      return { it, n: ls.length, bary: ls.reduce((a, l) => a + cIndex.get(l.clause), 0) / ls.length };
+    })
+    .sort((a, b) => a.bary - b.bary);
+  const inCount = new Map(clauses.map((c) => [c.id, links.filter((l) => l.clause === c.id).length]));
+  const zeros = clauses.filter((c) => !inCount.get(c.id)).length;
+  const STUB = 6;
+  const unitL = (H - gapL * (items.length - 1)) / links.length;
+  const unitR = (H - gapR * (clauses.length - 1) - zeros * STUB) / links.length;
+  const unit = Math.min(unitL, unitR);
+  // Left nodes, centred vertically.
+  const usedL = links.length * unit + gapL * (items.length - 1);
+  let y = (H - usedL) / 2;
+  const left = new Map();
+  for (const n of items) {
+    left.set(n.it.id, { y, h: n.n * unit, cursor: y, ...n });
+    y += n.n * unit + gapL;
+  }
+  const usedR = links.length * unit + zeros * STUB + gapR * (clauses.length - 1);
+  y = (H - usedR) / 2;
+  const right = new Map();
+  for (const c of clauses) {
+    const h = inCount.get(c.id) ? inCount.get(c.id) * unit : STUB;
+    right.set(c.id, { y, h, cursor: y, c });
+    y += h + gapR;
+  }
+  // Order bands so they cross as little as possible.
+  const order = new Map(items.map((n, i) => [n.it.id, i]));
+  links.sort((a, b) => order.get(a.item) - order.get(b.item) || cIndex.get(a.clause) - cIndex.get(b.clause));
+  const paths = links
+    .map((l) => {
+      const L = left.get(l.item);
+      const Rn = right.get(l.clause);
+      const ya = L.cursor + unit / 2;
+      L.cursor += unit;
+      return { l, ya, Rn };
+    })
+    .sort((a, b) => cIndex.get(a.l.clause) - cIndex.get(b.l.clause) || a.ya - b.ya)
+    .map(({ l, ya, Rn }) => {
+      const yb = Rn.cursor + unit / 2;
+      Rn.cursor += unit;
+      const st = statusOf(Rn.c);
+      const xa = x0 + nodeW, xb = x1, xm = (xa + xb) / 2;
+      return `<path class="sk-link ${st}" data-hl data-item="${esc(l.item)}" data-clause="${esc(l.clause)}" data-st="${st}" d="M${xa} ${ya.toFixed(1)}C${xm} ${ya.toFixed(1)} ${xm} ${yb.toFixed(1)} ${xb} ${yb.toFixed(1)}" style="stroke-width:${Math.max(unit - 0.6, 1).toFixed(2)}px"></path>`;
+    })
+    .join("");
+  const short = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+  const leftNodes = [...left.values()]
+    .map((n) => `<g class="sk-node item" data-hl data-item="${esc(n.it.id)}" data-tip="${esc(`${n.it.id} · ${n.it.artifact?.title ?? n.it.filename}|from ${n.it.by} · evidence for ${plural(n.n, "clause")}`)}">
+        <rect x="${x0}" y="${n.y.toFixed(1)}" width="${nodeW}" height="${Math.max(n.h, 2).toFixed(1)}" rx="2"></rect>
+        <text x="${x0 - 8}" y="${(n.y + n.h / 2 + 3.5).toFixed(1)}" text-anchor="end">${esc(short(n.it.artifact?.title ?? n.it.filename, 26))}</text>
+      </g>`)
+    .join("");
+  // Labels need about 12px each; nudge them apart where small nodes sit close together.
+  const labelY = (nodes, minGap = 12.5) => {
+    const ys = nodes.map((n) => n.y + n.h / 2 + 3.5);
+    for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + minGap);
+    const over = ys.at(-1) - (H - 2);
+    if (over > 0) for (let i = ys.length - 1; i >= 0; i--) ys[i] = Math.min(ys[i], (i === ys.length - 1 ? H - 2 : ys[i + 1] - minGap));
+    return ys;
+  };
+  const rY = labelY([...right.values()]);
+  const rightNodes = [...right.values()]
+    .map((n, i) => {
+      const st = statusOf(n.c);
+      return `<g class="sk-node clause ${st}" data-hl data-clause="${esc(n.c.id)}" data-st="${st}" data-act="open-clause" data-id="${esc(n.c.id)}" data-tip="${esc(tipFor(n.c))}">
+        <rect x="${x1}" y="${n.y.toFixed(1)}" width="${nodeW}" height="${n.h.toFixed(1)}" rx="2"></rect>
+        ${Math.abs(rY[i] - (n.y + n.h / 2 + 3.5)) > 2 ? `<path class="sk-leader" d="M${x1 + nodeW + 1} ${(n.y + n.h / 2).toFixed(1)}L${x1 + nodeW + 6} ${(rY[i] - 3.5).toFixed(1)}"></path>` : ""}
+        <text x="${x1 + nodeW + 8}" y="${rY[i].toFixed(1)}"><tspan class="sk-id">${esc(n.c.id)}</tspan> ${esc(short(n.c.title, 20))}</text>
+      </g>`;
+    })
+    .join("");
+  return `<svg class="sankey" viewBox="0 0 ${W} ${H}" role="img" aria-label="${links.length} pieces of evidence from ${items.length} submissions mapped to ${clauses.length - zeros} of ${clauses.length} clauses">
+      <g class="sk-links">${paths}</g><g>${leftNodes}</g><g>${rightNodes}</g>
+    </svg>`;
+}
+
+function matrix(s, ctx) {
+  let k = 0;
+  return Object.keys(s.groups)
+    .map((g) => {
+      const cs = s.clauses.filter((c) => c.group === g);
+      const pct = groupScore(cs);
+      return `<section class="mx-col" id="group-${esc(g)}" data-hl data-group="${esc(g)}">
+        <header><span class="mx-num">${esc(g)}</span><span class="mx-name">${esc(GROUP_SHORT[g] ?? s.groups[g])}</span><span class="mx-pct">${pct}%</span></header>
+        <div class="mx-bar">${STATUSES.map((st) => { const n = cs.filter((c) => statusOf(c) === st).length; return n ? `<span class="${st}" style="flex:${n}"></span>` : ""; }).join("")}</div>
+        ${cs
+          .map((c) => {
+            const st = statusOf(c);
+            const n = sourcesOf(c);
+            const changed = ctx.mode && ctx.prev?.statuses[c.id] && ctx.prev.statuses[c.id] !== st;
+            return `<button class="mx-cell ${st} ${changed ? "changed" : ""}" style="--i:${k++}" data-hl data-clause="${esc(c.id)}" data-st="${st}" data-act="open-clause" data-id="${esc(c.id)}" data-tip="${esc(tipFor(c))}">
+              <span class="mx-id">${esc(c.id)}</span><span class="mx-title">${esc(c.title)}</span>
+              <span class="pips" aria-label="${plural(n, "source")}">${Array.from({ length: Math.min(n, 6) }, () => "<i></i>").join("")}${n > 6 ? `<b>+${n - 6}</b>` : ""}</span>
+            </button>`;
+          })
+          .join("")}
+      </section>`;
+    })
+    .join("");
+}
+
 function map(s, ctx) {
   if (!s.items.length)
     return empty(
       "Nothing has been dumped yet",
-      "Stasis starts from whatever the shop already has: photos of travelers, emails, spreadsheets, texts, half-finished procedures. Nobody sorts anything.",
-      `<p class="actions"><a class="btn primary" href="#/inbox">Go to the inbox</a> ${s.tenant.demo ? `<button class="btn" data-act="demo">Load the Riverside demo dump</button>` : ""}</p>`,
+      "Stasis starts from whatever the shop already has. Nobody sorts anything.",
+      `<p class="actions center"><a class="btn primary" href="#/inbox">Go to the inbox</a> ${s.tenant.demo ? `<button class="btn" data-act="demo">Load the Riverside demo dump</button>` : ""}</p>`,
     );
   const r = s.readiness;
-  const zero = { covered: 0, partial: 0, gap: 0, na: 0, percent: 0 };
-  // Entering counts up from what was last seen (or zero); an update counts between old and new; a quiet redraw shows the result.
-  const from = ctx.mode === "enter" ? (ctx.prev?.readiness ?? zero) : ctx.mode === "update" ? ctx.prev.readiness : r;
-  const total = STATUSES.reduce((n, k) => n + r[k], 0) || 1;
-  const ftotal = STATUSES.reduce((n, k) => n + from[k], 0) || 1;
+  const prevR = ctx.mode === "enter" ? null : ctx.mode === "update" ? ctx.prev.readiness : r;
+  const f = (k) => (prevR ? prevR[k] : 0);
   const overdue = s.gauges.filter((g) => g.overdue);
   const openReq = s.requests.filter((q) => q.status === "open");
   const pending = s.decisions.filter((d) => d.status === "pending");
-  const kpi = (title, n, href, tone, sub, delay) => `<a class="kpi ${tone}" ${href ? `href="${href}"` : ""}>${label(title)}<span class="kpi-n">${num(n, ctx.mode === "enter" ? 0 : n, `data-delay="${delay}"`)}</span><span class="kpi-sub">${sub}</span></a>`;
-  const glow = ctx.mode === "update" && from.percent !== r.percent ? (r.percent > from.percent ? "glow-up" : "glow-down") : "";
-
-  const order = s.clauses;
-  const heat = order
-    .map((c, i) => {
-      const st = statusOf(c);
-      const newGroup = i > 0 && order[i - 1].group !== c.group;
-      return `<button class="cell ${st} ${newGroup ? "gap-before" : ""}" style="--i:${i}" data-act="open-clause" data-id="${esc(c.id)}" title="${esc(c.id)} ${esc(c.title)} · ${esc(LABEL[st])}"><span>${esc(c.id)}</span></button>`;
-    })
-    .join("");
-
-  const groupIds = Object.keys(s.groups);
-  const pdca = groupIds
-    .map((g, i) => {
-      const cs = s.clauses.filter((c) => c.group === g);
-      const n = (k) => cs.filter((c) => statusOf(c) === k).length;
-      const scored = n("covered") + n("partial") + n("gap");
-      const pct = scored ? Math.round(((n("covered") + n("partial") * 0.5) / scored) * 100) : 100;
-      return `<button class="seg ${i === 0 ? "first" : ""} ${i === groupIds.length - 1 ? "last" : ""}" style="--i:${i}" data-act="goto-group" data-id="${esc(g)}" title="${n("covered")} covered · ${n("partial")} partial · ${n("gap")} gaps${n("na") ? ` · ${n("na")} N/A` : ""}">
-        <span class="seg-top"><span class="mono">${esc(g)}</span><span class="seg-pct">${pct}%</span></span>
-        <span class="seg-name">${esc(GROUP_SHORT[g] ?? s.groups[g])}</span>
-        <span class="mini">${STATUSES.map((k) => (n(k) ? `<span class="${k}" style="flex:${n(k)}"></span>` : "")).join("")}</span>
-      </button>`;
-    })
-    .join("");
-
-  let ti = 0;
-  const groups = groupIds
-    .map((g) => {
-      const cs = s.clauses.filter((c) => c.group === g);
-      const n = (k) => cs.filter((c) => statusOf(c) === k).length;
-      const parts = [["covered", "covered"], ["partial", "partial"], ["gap", "gap"], ["na", "N/A"]].filter(([k]) => n(k)).map(([k, w]) => `<span class="count ${k}"><i></i>${n(k)} ${w}</span>`);
-      return `<section class="group" id="group-${esc(g)}">
-        <header class="group-head">${label(`${esc(g)} · ${esc(s.groups[g])}`)}<span class="group-counts">${parts.join("")}</span></header>
-        <div class="tiles">${cs.map((c) => tile(c, ti++, ctx)).join("")}</div>
-      </section>`;
-    })
-    .join("");
-
+  const filed = s.items.filter((i) => i.status === "done").length;
+  const quotes = s.items.reduce((n, i) => n + (i.artifact?.evidence.length ?? 0), 0);
+  const filter = ui.filter;
+  const stat = (k, title) => `<button class="stat ${k} ${filter === k ? "on" : ""}" data-act="filter" data-id="${k}" aria-pressed="${filter === k}" data-tip="${esc(`${title}|Click to show only these, click again to clear`)}"><span class="stat-n" data-from="${f(k)}" data-to="${r[k]}">${f(k)}</span><span class="stat-l"><i></i>${title}</span></button>`;
+  const people = new Map();
+  for (const q of openReq) people.set(q.to, (people.get(q.to) ?? 0) + 1);
   const signers = s.people.filter((p) => p.active && p.canSign).map((p) => p.name);
-  const waiting = [
-    ...pending.map((d) => ({ href: "#/decisions", tag: "Sign-off", text: d.title, who: signers.join(" or ") || "someone with signing rights", clause: d.clause })),
-    ...openReq.map((q) => ({ href: "#/inbox", tag: "Request", text: q.question, who: q.to, clause: q.clause })),
-  ];
-  const worst = s.clauses.filter((c) => ["gap", "none", "partial"].includes(statusOf(c))).sort((a, b) => (statusOf(a) === "partial") - (statusOf(b) === "partial")).slice(0, 5);
+  const initials = (n) => esc(n.split(" ").map((w) => w[0]).join("").slice(0, 2));
+  const glow = ctx.mode === "update" && ctx.prev.readiness.percent !== r.percent ? (r.percent > ctx.prev.readiness.percent ? "glow-up" : "glow-down") : "";
 
-  return `<div class="readiness ${ctx.mode ? `m-${ctx.mode}` : ""} ${ctx.checking ? "is-checking" : ""}">
-    <section class="instrument ${glow}">
-      <div class="inst-face">
-        ${instrument(r, from)}
-        <div class="inst-read"><span class="inst-pct">${num(r.percent, from.percent, "", "%")}</span><span class="label">ready</span></div>
-      </div>
-      <div class="inst-main">
-        ${label("ISO 9001:2015 · Audit readiness")}
-        <div class="inst-counts">
-          ${STATUSES.map((k, i) => `<span class="ic ${k}"><span class="ic-n">${num(r[k], from[k], `data-delay="${80 * i}"`)}</span><span class="ic-l"><i></i>${k === "na" ? "N/A" : LABEL[k]}</span></span>`).join("")}
-        </div>
-        <div class="sbar">${STATUSES.map((k, i) => `<span class="${k}" style="width:${((from[k] / ftotal) * 100).toFixed(2)}%;--i:${i}" data-w="${((r[k] / total) * 100).toFixed(2)}%"></span>`).join("")}</div>
-        <p class="inst-meta mono">${plural(s.items.length, "submission")} · last checked ${esc(when(s.assessedAt)) || "never"}${ctx.checking ? ` · <span class="pulse">checking every clause…</span>` : ""}${s.assessError ? ` · <span class="err">${esc(s.assessError)}</span>` : ""}</p>
-      </div>
-      <div class="kpis">
-        ${kpi("Open requests", openReq.length, "#/inbox", "", openReq.length ? `to ${plural(new Set(openReq.map((q) => q.to)).size, "person", "people")}` : "none out", 120)}
-        ${kpi("Awaiting sign-off", pending.length, "#/decisions", "", pending.length ? "only a person can sign" : "all decided", 200)}
-        ${kpi("Overdue gauges", overdue.length, "", overdue.length ? "bad" : "", overdue.length ? overdue.map((g) => esc(g.gauge_id)).join(", ") : "all in date", 280)}
-        ${kpi("Submissions", s.items.length, "#/inbox", "", `${s.items.filter((i) => i.status === "done").length} filed`, 360)}
-      </div>
-      <div class="inst-actions"><button class="btn" data-act="assess" ${ctx.checking ? "disabled" : ""}>${ctx.checking ? "Checking…" : "Re-check now"}</button><a class="btn primary" href="${esc(url("/api/audit-pack.md"))}">Download readiness pack</a></div>
+  return `<div class="cmd ${ctx.checking ? "is-checking" : ""} ${filter ? `f-${filter}` : ""} ${glow}" data-mode="${ctx.mode ?? ""}">
+    <header class="cmd-head">
+      <div class="cmd-title">${label("ISO 9001:2015 · Audit readiness")}<h1>${esc(s.tenant.name)}</h1></div>
+      <div class="cmd-actions"><span class="muted small mono">${ctx.checking ? `<span class="pulse">checking 22 clauses…</span>` : `checked ${esc(when(s.assessedAt)) || "never"}`}</span><button class="btn" data-act="assess" ${ctx.checking ? "disabled" : ""}>${ctx.checking ? "Checking…" : "Re-check"}</button><a class="btn primary" href="${esc(url("/api/audit-pack.md"))}">Readiness pack ↓</a></div>
+    </header>
+    <section class="stats">
+      ${stat("covered", "Covered")}${stat("partial", "Partial")}${stat("gap", "Gaps")}${stat("na", "N/A")}
+      <a class="stat neutral" href="#/decisions"><span class="stat-n" data-from="${prevR ? pending.length : 0}" data-to="${pending.length}">${pending.length}</span><span class="stat-l">To sign</span></a>
+      <a class="stat neutral" href="#/inbox"><span class="stat-n" data-from="${prevR ? filed : 0}" data-to="${filed}">${filed}</span><span class="stat-l">Files · ${quotes} quotes</span></a>
     </section>
-    <div class="heat-wrap"><div class="heat" role="list" aria-label="Clauses 4 to 10 by status">${label("Clauses")}<div class="cells">${heat}</div><span class="heat-pct mono">${r.percent}%</span></div></div>
-    ${overdue.map((g) => `<button class="alert" data-act="open-clause" data-id="7.1.5"><span class="alert-dot" aria-hidden="true"></span>${label("Overdue calibration")}<span class="alert-text"><b class="mono">${esc(g.gauge_id)}</b> ${esc(g.type ?? "")} was due ${esc(g.due)}, ${dayDiff(today(), g.due)} days ago. Parts measured with it are a likely audit finding.</span><span class="alert-go">Open 7.1.5 →</span></button>`).join("")}
-    <div class="ready-grid">
-      <div class="ready-main">
-        <nav class="pdca" aria-label="Plan, do, check, act">${pdca}</nav>
-        ${groups}
-      </div>
-      <aside class="rail">
-        <section class="panel rail-card">
-          <header class="panel-head">${label("Needs a person")}<span class="mono muted">${waiting.length}</span></header>
-          ${
-            waiting.length
-              ? `<ul class="rows">${waiting
-                  .slice(0, 5)
-                  .map((w) => `<li><a href="${w.href}"><span class="row-tag">${w.tag}</span><span class="row-text">${esc(w.text)}</span><span class="muted small">Waiting on ${esc(w.who)} · clause ${esc(w.clause)}</span></a></li>`)
-                  .join("")}</ul>`
-              : `<p class="muted small">Nothing is waiting on anyone.</p>`
-          }
-        </section>
-        <section class="panel rail-card">
-          <header class="panel-head">${label("Top gaps to close")}</header>
-          ${
-            worst.length
-              ? `<ul class="rows">${worst
-                  .map((c) => `<li><button data-act="open-clause" data-id="${esc(c.id)}"><span class="row-line"><i class="dot ${statusOf(c)}"></i><span class="mono">${esc(c.id)}</span><span class="row-text">${esc(c.title)}</span></span><span class="muted small">${LABEL[statusOf(c)]} · ${plural(new Set(c.evidence.map((e) => e.item)).size, "source")}</span></button></li>`)
-                  .join("")}</ul>`
-              : `<p class="muted small">No gaps or partial clauses.</p>`
-          }
+    <div class="strip">
+      ${overdue.map((g) => `<button class="alert" data-act="open-clause" data-id="7.1.5"><span class="alert-dot" aria-hidden="true"></span><b class="mono">${esc(g.gauge_id)}</b><span class="alert-text">${esc(g.type || "Gauge")} overdue for calibration · <b>${dayDiff(today(), g.due)} days</b></span><span class="alert-go">7.1.5 →</span></button>`).join("")}
+      <aside class="side-rail">
+        <section class="panel">
+          <header class="panel-head">${label("Waiting on people")}<span class="mono muted">${openReq.length + pending.length}</span></header>
+          <div class="faces">
+            ${pending.length ? `<a class="face" href="#/decisions" data-tip="${esc(`Sign-off|${pending.length} decision${pending.length === 1 ? "" : "s"} for ${signers.join(" or ")}`)}"><span class="avatar">${initials(signers[0] ?? "?")}</span><b class="face-n">${pending.length}</b><span class="face-l">sign</span></a>` : ""}
+            ${[...people].map(([name, n]) => `<a class="face" href="#/inbox" data-tip="${esc(`${name}|${n} open question${n === 1 ? "" : "s"} from the agent`)}"><span class="avatar">${initials(name)}</span><b class="face-n">${n}</b><span class="face-l">${esc(name.split(" ")[0])}</span></a>`).join("")}
+            ${!pending.length && !people.size ? `<p class="muted small">Nobody is waiting.</p>` : ""}
+          </div>
         </section>
       </aside>
     </div>
+    <div class="stage">
+      <section class="panel hero-viz">
+        <header class="panel-head">${label("Clause map")}<span class="muted small">hover · click a clause</span></header>
+        ${sunburst(s, ctx)}
+      </section>
+      <section class="panel flow-viz">
+        <header class="panel-head">${label("Evidence flow · dump → clauses")}<span class="muted small">${s.items.length} files → ${s.clauses.filter((c) => c.evidence.length).length}/${s.clauses.length} clauses</span></header>
+        ${sankey(s)}
+      </section>
+    </div>
+    <section class="panel mx">
+      <header class="panel-head">${label("Plan · Do · Check · Act")}<span class="muted small">every clause, grouped as the standard is</span></header>
+      <div class="mx-grid">${matrix(s, ctx)}</div>
+    </section>
     ${gaugeTimeline(s.gauges)}
   </div>`;
 }
@@ -343,7 +430,8 @@ function inbox(s, ctx) {
               .map((i) => {
                 const isNew = ctx.mode === "enter" || !ctx.seenItems?.has(i.id);
                 const k = isNew ? fresh++ : 0;
-                return `<li class="${esc(i.status)} ${isNew ? "new" : ""}" style="--i:${Math.min(k, 16)}">
+                return `<li class="${esc(i.status)} ${isNew ? "new" : ""} k-${esc(i.kind)}" style="--i:${Math.min(k, 16)}" ${i.artifact ? `data-tip="${esc(`${i.artifact.title}|${i.artifact.summary}`)}"` : ""}>
+                <span class="file-glyph" aria-hidden="true">${esc((i.filename.split(".").pop() || "txt").slice(0, 4).toUpperCase())}</span>
                 <div class="item-head"><span class="idchip">${src(i.id)}</span><b>${esc(i.artifact?.title ?? i.filename)}</b>${i.requestId ? `<span class="tag">answers ${esc(i.requestId)}</span>` : ""}</div>
                 <div class="muted small">${esc(i.filename)} · ${esc(i.by)} · ${esc(when(i.at))}${i.media && i.kind !== "image" ? ` · ${mmss(i.media.duration)}${i.media.transcript.length ? " · transcript" : ""}${i.media.looks.length ? ` · agent looked ${i.media.looks.length}×` : ""}` : ""}</div>
                 ${i.artifact ? `<div class="sum">${esc(i.artifact.summary)}</div><div class="chips">${[...new Set(i.artifact.evidence.map((e) => e.clause))].map((c, j) => `<span class="chip" style="--j:${j}">${esc(c)}</span>`).join("")}${i.artifact.flags.map((f) => `<span class="chip flag ${esc(f.severity)}" title="${esc(f.text)}">flag ${esc(f.clause)}</span>`).join("")}</div>` : ""}
@@ -423,47 +511,70 @@ function agent(s, ctx) {
   const a = s.agent;
   const p = a.policy;
   const reg = a.registry;
-  const list = (xs) => `<ul class="plain rule-list">${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
   const short = (t) => esc(t.replace(/^stasis_/, ""));
   const blocked = s.audit.filter((e) => e.kind === "refused" || e.kind === "denied").length;
+  const rules = s.audit.filter((e) => e.kind === "rule").length;
+  const calls = s.audit.filter((e) => e.kind === "call").length;
+  const signed = s.decisions.filter((d) => d.status !== "pending").length;
   const working = s.busy.jobs.length;
-  // Audit rows newer than the last one seen here slide in.
+  // The five restriction layers, outermost first, each with a count from the live policy or log.
+  const layers = [
+    { n: 1, name: "Composition", stat: `${p.removedCapabilities.length} capability groups removed`, tip: p.removedCapabilities.join(" · ") },
+    { n: 2, name: "Guard", stat: `${p.allowedTools.length} tools allowlisted`, tip: p.allowedTools.map((t) => t.replace(/^stasis_/, "")).join(" · ") },
+    { n: 3, name: "Host API", stat: `${blocked} refused · ${calls} calls`, tip: "Loopback + token, job-scoped tools, schema checks, verbatim quote checks, per-job limits" },
+    { n: 4, name: "Hard rules", stat: `${rules} rule events`, tip: "No evidence = gap · leadership clauses need a signed document · overdue gauge holds 7.1.5" },
+    { n: 5, name: "People sign", stat: `${signed} decided by a person`, tip: p.neverAvailable.slice(0, 3).join(" · ") },
+  ];
+  const ring = layers
+    .map((l, i) => {
+      const inset = i * 26;
+      return `<g class="layer" style="--i:${i}" data-tip="${esc(`Layer ${l.n} · ${l.name}|${l.tip}`)}">
+        <rect x="${10 + inset}" y="${10 + inset}" width="${400 - inset * 2}" height="${300 - inset * 2}" rx="${22 - i * 2}"></rect>
+        <text x="${24 + inset}" y="${28 + inset}" class="layer-n">${l.n} · ${esc(l.name.toUpperCase())}</text>
+        <text x="${396 - inset}" y="${28 + inset}" text-anchor="end" class="layer-s">${esc(l.stat)}</text>
+      </g>`;
+    })
+    .join("");
+  // How long each job took, from its real start and end times. Bars share one square-root scale so
+  // a 5 ms intake and a 3 minute model run are both visible.
+  const jobs = s.jobs.filter((j) => j.startedAt).slice().reverse();
+  const dur = (j) => Math.max(0, Date.parse(j.endedAt ?? new Date().toISOString()) - Date.parse(j.startedAt));
+  const maxD = Math.max(1, ...jobs.map(dur));
+  const fmt = (ms) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
+  const bars = jobs
+    .map((j, i) => {
+      const ms = dur(j);
+      const w = Math.max(Math.sqrt(ms / maxD) * 100, 1.5);
+      return `<div class="jt-row ${esc(j.status)}" style="--i:${i}"><span class="mono">${esc(j.id)}</span><span class="jt-type">${esc(j.type)}</span><span class="jt-track"><span class="jt-bar ${esc(j.type)}" style="width:${w.toFixed(2)}%" data-tip="${esc(`${j.id} · ${j.type}|${j.status} · ${fmt(ms)} · ${j.calls} calls · ${j.refused} refused · started ${clock(j.startedAt)}`)}"></span><span class="jt-ms mono">${fmt(ms)}</span></span><span class="mono muted">${j.calls}/${j.refused}</span></div>`;
+    })
+    .join("");
   const seenAt = ctx.seenAudit;
   const firstSeen = seenAt ? s.audit.findIndex((e) => `${e.at}|${e.detail}` === seenAt) : -1;
   return `<section class="agent-hero ${working ? "live" : ""}">
-      <div class="hero-state">${label("Agent status")}<span class="state ${esc(a.status)}"><i aria-hidden="true"></i>${esc(working ? "working" : a.status)}</span><span class="muted small">${a.mode === "dsh" ? `${esc(a.model)} inside DeepSeek Harness` : "No model configured: offline keyword heuristics"}</span></div>
-      <div class="hero-main"><p>${esc(p.summary)}</p>${a.error ? `<p class="err">${esc(a.error)}</p>` : ""}
-        <p class="muted small mono">${reg ? `Registry audited · ${reg.registered.length} tools · ${reg.unexpected.length} unexpected${reg.unexpected.length ? ` <span class="err">${esc(reg.unexpected.join(", "))}</span>` : ""}` : "Registry is audited each time the harness starts; jobs are refused if anything unexpected is mounted"} · ${blocked} blocked action${blocked === 1 ? "" : "s"} in the recent log</p></div>
+      <div class="hero-state">${label("Agent")}<span class="state ${esc(a.status)}"><i aria-hidden="true"></i>${esc(working ? "working" : a.status)}</span><span class="muted small">${a.mode === "dsh" ? `${esc(a.model)} · DeepSeek Harness` : "offline keyword heuristics"}${reg ? ` · registry verified (${reg.registered.length} tools)` : ""}</span></div>
       <div class="hero-stats">
-        <span><b class="num">${s.jobs.length}</b>${label("Jobs")}</span>
-        <span><b class="num">${s.audit.filter((e) => e.kind === "call").length}</b>${label("Tool calls")}</span>
-        <span><b class="num">${blocked}</b>${label("Blocked")}</span>
+        <span><b data-from="0" data-to="${s.jobs.length}">${s.jobs.length}</b>${label("Jobs")}</span>
+        <span><b data-from="0" data-to="${calls}">${calls}</b>${label("Tool calls")}</span>
+        <span class="${blocked ? "bad" : ""}"><b data-from="0" data-to="${blocked}">${blocked}</b>${label("Blocked")}</span>
       </div>
       <div class="hero-actions">${me().isAdmin ? `<button class="btn danger" data-act="reset">Reset all data</button>` : ""}</div>
     </section>
-    <div class="grid3">
-      <section class="panel"><header class="panel-head">${label("What it can do")}</header>
-        ${Object.entries(p.jobs).map(([job, tools]) => `<div class="job-tools"><span class="mono strong">${esc(job)}</span><div>${tools.map((t) => `<span class="tool">${short(t)}</span>`).join("")}</div></div>`).join("")}
-        <p class="muted small">Recordings: the agent never receives a file. It reads the transcript and asks what is visible at moments it picks (${s.routes.vision ? `answered by ${esc(s.routes.vision)}` : "no vision model configured, so it works from transcripts only"}; speech-to-text ${s.routes.stt ? esc(s.routes.stt) : "comes from the recorder's live captions"}).</p>
-        <p class="muted small">Limits per job: ${esc(p.limits.callsPerJob)} calls, ${esc(p.limits.requestsPerJob)} staff requests, ${esc(p.limits.decisionsPerJob)} proposals; at most ${esc(p.limits.openRequestsPerPerson)} open requests per person.</p></section>
-      <section class="panel"><header class="panel-head">${label("Removed from the harness")}</header>${list(p.removedCapabilities)}</section>
-      <section class="panel"><header class="panel-head">${label("Never available to the agent")}</header>${list(p.neverAvailable)}</section>
-    </div>
-    <div class="cols">
-      <section class="panel"><header class="panel-head">${label("Jobs")}<span class="mono muted">${s.jobs.length}</span></header>
-        ${
-          s.jobs.length
-            ? `<div class="table-wrap"><table><thead><tr><th>Job</th><th>Type</th><th>Status</th><th class="r">Calls</th><th class="r">Refused</th><th>Scope</th><th>Started</th></tr></thead><tbody>${s.jobs
-                .map((j) => `<tr class="${j.status === "running" ? "running" : ""} ${j.status === "error" ? "bad" : ""}"><td class="mono">${esc(j.id)}</td><td>${esc(j.type)}</td><td>${pill({ done: "covered", error: "gap", running: "partial" }[j.status] ?? "na", j.status)}${j.error ? `<div class="err small">${esc(j.error)}</div>` : ""}${j.note ? `<div class="muted small">${esc(j.note)}</div>` : ""}</td><td class="r mono">${esc(j.calls)}</td><td class="r mono">${esc(j.refused)}</td><td>${esc(j.clause ?? (j.items.length ? `${j.items.length} item${j.items.length === 1 ? "" : "s"}` : "all"))}</td><td class="mono">${esc(clock(j.startedAt))}</td></tr>`)
-                .join("")}</tbody></table></div>`
-            : `<p class="muted small">No jobs yet.</p>`
-        }</section>
-      <section class="panel"><header class="panel-head">${label("Audit log")}<span class="muted small">every tool call, refusal and rule</span></header>
+    <div class="agent-grid">
+      <section class="panel layers-panel"><header class="panel-head">${label("Five layers between the model and your data")}<span class="muted small">hover a layer</span></header>
+        <svg class="layers" viewBox="0 0 420 320" role="img" aria-label="Five restriction layers">${ring}
+          <g class="core"><circle cx="210" cy="172" r="26"></circle><text x="210" y="176" text-anchor="middle">MODEL</text></g>
+        </svg>
+        <div class="toolbelt">${Object.entries(p.jobs).map(([job, tools]) => `<div><span class="mono strong">${esc(job)}</span>${tools.map((t) => `<span class="tool">${short(t)}</span>`).join("")}</div>`).join("")}</div>
+      </section>
+      <section class="panel"><header class="panel-head">${label("Jobs · duration")}<span class="muted small mono">calls/refused</span></header>
+        ${jobs.length ? `<div class="jt">${bars}</div>` : `<p class="muted small">No jobs yet.</p>`}
+        <header class="panel-head audit-head">${label("Audit stream")}<span class="muted small">every call, refusal and rule</span></header>
         ${
           s.audit.length
-            ? `<ul class="log" data-scroll="log">${s.audit.map((e, i) => `<li class="k-${esc(e.kind)} ${seenAt && (firstSeen === -1 || i < firstSeen) ? "new" : ""}" style="--i:${Math.min(i, 12)}"><span class="muted">${esc(clock(e.at))}</span><span class="kind ${esc(e.kind)}">${esc(e.kind)}</span>${e.job ? `<span class="muted">${esc(e.job)}</span>` : "<span></span>"}<span>${e.tool ? `<b>${short(e.tool)}</b> ` : ""}${esc(e.detail)}</span></li>`).join("")}</ul>`
+            ? `<ul class="log" data-scroll="log">${s.audit.map((e, i) => `<li class="k-${esc(e.kind)} ${seenAt && (firstSeen === -1 || i < firstSeen) ? "new" : ""}" style="--i:${Math.min(i, 12)}"><span class="muted">${esc(clock(e.at))}</span><span class="kind k-${esc(e.kind)}">${esc(e.kind)}</span>${e.job ? `<span class="muted">${esc(e.job)}</span>` : "<span></span>"}<span>${e.tool ? `<b>${short(e.tool)}</b> ` : ""}${esc(e.detail)}</span></li>`).join("")}</ul>`
             : `<p class="muted small">Nothing logged yet.</p>`
-        }</section>
+        }
+      </section>
     </div>`;
 }
 

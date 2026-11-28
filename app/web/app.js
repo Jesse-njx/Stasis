@@ -1,7 +1,7 @@
 // Stasis front end. Everything shown comes from /api/t/<client>/state; all submitted content is treated as untrusted text.
 // This module owns the render loop, the motion system (count-ups, the donut sweep, route and drawer transitions),
 // uploads, the in-page recorder and sign-in. views.js turns state into HTML.
-import { views, snapshot, donutArcs } from "./views.js";
+import { views, snapshot } from "./views.js";
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -29,6 +29,7 @@ export const ui = {
   seenItems: new Set(),
   seenAudit: null,
   badges: {},
+  filter: null, // status the readiness charts are filtered to
 };
 let lastJson = "";
 let poll;
@@ -74,48 +75,152 @@ const route = () => {
 };
 
 // ---------------------------------------------------------------------------------------------
-// Motion helpers. Everything animates transform/opacity, except the donut, which redraws its arcs.
+// Motion: GSAP timelines choreograph each page's entrance and the moment an assessment changes.
+// Everything moves by transform and opacity; the Sankey bands draw in by stroke offset.
 
-const ease = (t) => 1 - Math.pow(1 - t, 4); // close to cubic-bezier(.22,1,.36,1)
-function tween(ms, step, delay = 0) {
-  if (reduced() || ms <= 0) return step(1);
-  const start = performance.now() + delay;
-  const frame = (now) => {
-    const t = Math.min(1, Math.max(0, (now - start) / ms));
-    step(ease(t));
-    if (t < 1) requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-}
-// Numbers count between data-from and data-to.
-function runCounts(root) {
+const G = () => window.gsap;
+function counts(root, delay = 0) {
   for (const el of root.querySelectorAll("[data-to]")) {
     const from = Number(el.dataset.from ?? 0);
     const to = Number(el.dataset.to);
     const suffix = el.dataset.suffix ?? "";
-    if (from === to || reduced()) {
+    if (from === to || reduced() || !G()) {
       el.textContent = `${to}${suffix}`;
       continue;
     }
-    tween(Number(el.dataset.ms ?? 900), (t) => (el.textContent = `${Math.round(from + (to - from) * t)}${suffix}`), Number(el.dataset.delay ?? 0));
+    const o = { v: from };
+    G().to(o, { v: to, duration: 1, delay, ease: "power3.out", onUpdate: () => (el.textContent = `${Math.round(o.v)}${suffix}`) });
   }
 }
-// The donut sweeps from its previous split to the current one.
-function runDonut(root) {
-  const svg = root.querySelector("[data-donut]");
-  if (!svg) return;
-  const { from, to } = JSON.parse(svg.dataset.donut);
-  const g = svg.querySelector(".arcs");
-  const mix = (t) => Object.fromEntries(Object.keys(to).map((k) => [k, from[k] + (to[k] - from[k]) * t]));
-  tween(900, (t) => (g.innerHTML = donutArcs(mix(t))));
+function choreograph(view, r, mode) {
+  const gsap = G();
+  if (!gsap || reduced()) {
+    counts(view);
+    return 0;
+  }
+  const q = (sel) => [...view.querySelectorAll(sel)];
+  const tl = gsap.timeline({ defaults: { ease: "expo.out", duration: 0.8 } });
+  // Explicit start and end states, and inline styles cleared afterwards so CSS (hover, dimming) owns them again.
+  const enter = (targets, from, pos, extra = {}) => {
+    if (!targets.length) return;
+    const to = { opacity: 1, x: 0, y: 0, scale: 1, rotation: 0, clearProps: "opacity,transform,translate,rotate,scale", ...extra };
+    tl.fromTo(targets, { opacity: 0, ...from }, to, pos);
+  };
+  if (r === "map" && mode === "enter") {
+    enter(q(".cmd-head > *"), { y: -10 }, 0, { stagger: 0.06, duration: 0.5 });
+    enter(q(".stat"), { y: 16 }, 0.05, { stagger: 0.05, duration: 0.6 });
+    enter(q(".sb-halo, .sb-ticks"), {}, 0.15, { duration: 1.2 });
+    enter(q(".sb-g"), { scale: 0.55, rotation: -40, svgOrigin: "210 210" }, 0.15, { svgOrigin: "210 210", stagger: 0.05, duration: 0.9 });
+    enter(q(".sb-c"), { scale: 0.8, svgOrigin: "210 210" }, 0.3, { svgOrigin: "210 210", stagger: 0.022, duration: 0.7 });
+    enter(q(".sk-node"), { x: (i, el) => (el.classList.contains("item") ? -14 : 14) }, 0.35, { stagger: 0.012, duration: 0.5 });
+    const links = q(".sk-link");
+    for (const l of links) {
+      const len = l.getTotalLength();
+      l.style.strokeDasharray = `${len}`;
+      l.style.strokeDashoffset = `${len}`;
+    }
+    if (links.length) tl.to(links, { strokeDashoffset: 0, duration: 1, ease: "power2.inOut", stagger: 0.008, onComplete: () => links.forEach((l) => (l.style.strokeDasharray = l.style.strokeDashoffset = "")) }, 0.45);
+    enter(q(".strip > *"), { x: 18 }, 0.55, { stagger: 0.08, duration: 0.6 });
+    enter(q(".mx-col"), { y: 18 }, 0.7, { stagger: 0.05, duration: 0.6 });
+    enter(q(".gauges"), { y: 12 }, 0.85, { duration: 0.6 });
+    enter(q(".tl-bar, .tl-over"), { scaleX: 0, opacity: 1, transformOrigin: "left center" }, 0.95, { scaleX: 1, stagger: 0.06, duration: 0.8 });
+    counts(view, 0.2);
+    pulseChanged(q, tl, 1.3);
+  } else if (r === "map" && mode === "update") {
+    counts(view);
+    pulseChanged(q, tl, 0.1);
+  } else if (r === "agent" && mode === "enter") {
+    enter(q(".layer"), { scale: 0.92, transformOrigin: "50% 50%" }, 0, { stagger: 0.08, duration: 0.7 });
+    enter(q(".core"), { scale: 0, transformOrigin: "50% 50%" }, 0.45, { duration: 0.7, ease: "back.out(2)" });
+    enter(q(".jt-bar"), { scaleX: 0, opacity: 1, transformOrigin: "left center" }, 0.2, { scaleX: 1, stagger: 0.04, duration: 0.6 });
+    counts(view, 0.1);
+  } else counts(view);
+  return tl.duration();
 }
-// Stacked-bar segments grow from their previous widths.
-function runBars(root) {
-  const segs = [...root.querySelectorAll("[data-w]")];
-  if (!segs.length) return;
-  if (reduced()) return segs.forEach((s) => (s.style.width = s.dataset.w));
-  requestAnimationFrame(() => requestAnimationFrame(() => segs.forEach((s) => (s.style.width = s.dataset.w))));
+// Clauses whose status changed since the person last looked pop once, with a ring.
+function pulseChanged(q, tl, at) {
+  const arcs = q(".sb-c.changed");
+  const cells = q(".mx-cell.changed");
+  if (arcs.length) tl.fromTo(arcs, { scale: 1.14, svgOrigin: "210 210" }, { scale: 1, svgOrigin: "210 210", duration: 1.2, ease: "elastic.out(1, 0.45)", clearProps: "transform" }, at);
+  if (cells.length) tl.fromTo(cells, { scale: 1.08 }, { scale: 1, duration: 1, ease: "elastic.out(1, 0.5)", clearProps: "transform,scale" }, at);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Linked highlighting and the tooltip: hovering any clause, file or group lights up the same
+// thing in every chart and dims the rest.
+
+const tip = document.createElement("div");
+tip.className = "tip";
+tip.setAttribute("role", "tooltip");
+document.body.append(tip);
+function showTip(el, x, y) {
+  const [title, sub] = (el.dataset.tip ?? "").split("|");
+  if (!title) return hideTip();
+  tip.innerHTML = `<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}`;
+  tip.classList.add("on");
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.transform = `translate(${Math.min(x + 14, innerWidth - w - 8)}px, ${Math.max(8, y - h - 12)}px)`;
+}
+const hideTip = () => tip.classList.remove("on");
+function highlight(el) {
+  const root = $("view").querySelector(".cmd");
+  if (!root) return;
+  for (const x of root.querySelectorAll(".hl")) x.classList.remove("hl");
+  if (!el) return root.classList.remove("has-hl");
+  const { clause: c, item: it, group: g } = el.dataset;
+  const links = [...root.querySelectorAll(".sk-link")];
+  const cs = new Set(), is = new Set();
+  let ls;
+  if (g) for (const x of ui.state.clauses) if (x.group === g) cs.add(x.id);
+  if (c) cs.add(c);
+  if (it && !c) {
+    is.add(it);
+    ls = links.filter((l) => l.dataset.item === it);
+    ls.forEach((l) => cs.add(l.dataset.clause));
+  } else {
+    ls = links.filter((l) => cs.has(l.dataset.clause));
+    ls.forEach((l) => is.add(l.dataset.item));
+  }
+  for (const x of root.querySelectorAll("[data-hl]")) {
+    if (x.classList.contains("sk-link")) continue;
+    if ((x.dataset.clause && cs.has(x.dataset.clause)) || (x.dataset.item && is.has(x.dataset.item)) || (g && x.dataset.group === g)) x.classList.add("hl");
+  }
+  ls.forEach((l) => l.classList.add("hl"));
+  root.classList.add("has-hl");
+}
+let hoverEl = null;
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[data-tip], [data-hl]");
+  if (el === hoverEl) return;
+  hoverEl = el;
+  if (!el) {
+    hideTip();
+    return highlight(null);
+  }
+  if (el.dataset.tip) showTip(el, e.clientX, e.clientY);
+  else hideTip();
+  highlight(el.matches("[data-hl]") ? el : null);
+});
+document.addEventListener("mousemove", (e) => hoverEl?.dataset.tip && tip.classList.contains("on") && showTip(hoverEl, e.clientX, e.clientY));
+document.addEventListener("focusin", (e) => {
+  const el = e.target.closest?.("[data-tip]");
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  showTip(el, r.left + r.width / 2, r.top);
+  if (el.matches("[data-hl]")) highlight(el);
+});
+document.addEventListener("focusout", () => {
+  hideTip();
+  highlight(null);
+});
+window.addEventListener("scroll", () => (hideTip(), (hoverEl = null), highlight(null)), { passive: true });
+// SVG clause arcs act as buttons from the keyboard too.
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('g[role="button"][data-act]')) {
+    e.preventDefault();
+    e.target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+});
 
 // ---------------------------------------------------------------------------------------------
 // Render loop
@@ -138,8 +243,9 @@ export async function refresh(force) {
     ui.state = JSON.parse(text);
     if (route() === "vault") await loadVault();
     render();
-  } catch {
-    /* server restarting; the next poll recovers */
+  } catch (err) {
+    // A network blip while the server restarts is expected; anything else is a bug worth seeing.
+    if (!(err instanceof TypeError && /fetch|network/i.test(err.message))) console.error(err);
   }
 }
 
@@ -200,11 +306,11 @@ function render() {
     view.classList.add("route-in");
     window.scrollTo({ top: 0 });
   }
+  hideTip();
+  hoverEl = null;
   if (ctx.mode) {
-    runCounts(view);
-    runDonut(view);
-    runBars(view);
-    ui.animUntil = Date.now() + (reduced() ? 0 : r === "map" ? 1450 : 600);
+    const seconds = choreograph(view, r, ctx.mode);
+    ui.animUntil = Date.now() + Math.round(seconds * 1000) + 60;
   }
   for (const it of s.items) ui.seenItems.add(it.id);
   if (r === "agent") ui.seenAudit = s.audit[0] ? `${s.audit[0].at}|${s.audit[0].detail}` : null;
@@ -529,7 +635,10 @@ document.addEventListener("click", async (ev) => {
       ui.openClause = d.id;
       return renderDrawer(true);
     } else if (d.act === "close") return closeDrawer();
-    else if (d.act === "goto-group") {
+    else if (d.act === "filter") {
+      ui.filter = ui.filter === d.id ? null : d.id;
+      return render();
+    } else if (d.act === "goto-group") {
       const el = document.getElementById(`group-${d.id}`);
       if (!el) return;
       el.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
