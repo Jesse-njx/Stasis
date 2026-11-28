@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CLAUSES, clauseById } from "./clauses.ts";
-import { audit, db, nextId, save, uploadDir } from "./store.ts";
+import { audit, db, mediaDir, nextId, save, uploadDir } from "./store.ts";
 import type { Assessment, Decision, Evidence, Gauge, Item } from "./store.ts";
 
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -12,6 +12,7 @@ export const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg"
 export const MAX_TEXT_CHARS = 200_000;
 
 export const itemPath = (it: Item) => path.join(uploadDir(), it.stored);
+export const pdfTextPath = (it: Pick<Item, "id">) => path.join(mediaDir(), it.id, "text.txt");
 export const VIDEO_TYPES: Record<string, string> = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm" };
 export const AUDIO_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".weba": "audio/webm" };
 export const itemKind = (it: Pick<Item, "filename">): "image" | "pdf" | "text" | "video" | "audio" => {
@@ -33,10 +34,19 @@ export function sourceText(it: Item): string {
 }
 
 export function readText(it: Item): string {
-  if (itemKind(it) !== "text") throw new Error("This submission is not text.");
+  const kind = itemKind(it);
+  if (kind === "pdf") {
+    // The host extracts a PDF's text layer at intake (server/pdf.ts); this is what the agent reads and quotes.
+    const extracted = pdfTextPath(it);
+    if (!fs.existsSync(extracted)) throw new Error("The text of this PDF has not been extracted yet.");
+    const text = fs.readFileSync(extracted, "utf8");
+    if (text.length > MAX_TEXT_CHARS) throw new Error(`This PDF is too large to read in one pass (${text.length.toLocaleString()} characters). Split it and dump the parts.`);
+    return text;
+  }
+  if (kind !== "text") throw new Error("This submission is not text.");
   const text = fs.readFileSync(itemPath(it)).toString("utf8");
   const bad = (text.slice(0, 4000).match(/�|\u0000/g) ?? []).length;
-  if (bad > 20) throw new Error("This file type cannot be read yet. Supported: text, CSV, email exports and images. Audio must be submitted as a transcript for now.");
+  if (bad > 20) throw new Error("This file type cannot be read yet. Supported: text, CSV, email exports, PDFs with selectable text, photos, videos and voice recordings.");
   if (text.length > MAX_TEXT_CHARS) throw new Error(`This file is too large to read in one pass (${text.length.toLocaleString()} characters). Split it and dump the parts.`);
   return text;
 }

@@ -14,6 +14,15 @@ Requires Node 23.6+ (it runs the TypeScript sources directly and uses the built-
 
 Without `LLM_API_KEY` (or with `STASIS_AI=0`) Stasis runs offline on keyword heuristics, so the whole flow can be shown with no model.
 
+### With Docker
+
+```bash
+cp .env.example .env          # optional; without it Stasis runs offline
+docker compose up --build     # http://localhost:4100
+```
+
+The image carries Node and `ffmpeg`, runs as a non-root user, and keeps the database, uploads and vault in the `stasis-data` volume (`/data` in the container). It publishes the port on 127.0.0.1 only; put HTTPS in front before exposing it. `PORT=4200 docker compose up` picks another host port.
+
 To keep a prepared state (for example before a demo) and get back to it later:
 
 ```bash
@@ -45,6 +54,8 @@ server/            the host: the only thing that reads or writes data
   store.ts         per-client JSON stores, staff profiles, audit log
   clauses.ts       paraphrased ISO 9001 clause catalog
   offline.ts       keyword heuristics used when no model is configured
+  media.ts         recordings and photos: ffmpeg frames, speech-to-text, the vision route
+  pdf.ts           extracts the text layer of PDFs
 dsh/               everything that runs inside DeepSeek Harness
   policy.json      the single source of truth for what the agent may do
   stasis.patch.yml harness composition: what is removed, what is inserted
@@ -101,7 +112,13 @@ The Inbox, and every request, has **Record a video**: the browser opens the rear
 
 The agent's model never receives a file, and does not need to be multimodal. For each recording the host keeps the video, makes it seekable, measures it, and holds the transcript. The agent reads the transcript and uses one tool, `stasis_look`, to ask what is visible at up to four moments it chooses; the host cuts those frames with `ffmpeg` and a separate vision model (`VISION_*`) answers in text. If a recording arrives without captions and `STT_*` is configured, the host transcribes it. Evidence from a recording must quote the transcript or a look answer word for word and carry its time, so anyone can click through to the second it comes from. The viewer shows the video, the transcript, every frame the agent asked about and what it was told.
 
-Camera access from a page needs HTTPS (or localhost). On a phone over plain HTTP, the button falls back to the phone's own camera app and uploads the result.
+For something quicker than a video there is **Hold to talk**, in the inbox and on every request: press and hold, speak, let go, and an audio-only voice memo is sent with its live captions as the transcript (Space or Enter held on the button works too; Esc cancels). Without a model, offline mode files a captioned memo from its transcript, each quote keeping the second it was said.
+
+## PDFs
+
+The host extracts a PDF's text layer at intake (`server/pdf.ts`, pure JavaScript, no system tools), page by page with a marker per page, and keeps it next to the upload. From then on a PDF is read, quoted and checked word for word like any text submission, with or without a model, and the vault holds the extracted text beside the original. A scanned PDF has no text layer; it is refused with advice to send photos of the pages instead. Password-protected PDFs and ones over 300 pages are refused too.
+
+Camera and microphone access from a page needs HTTPS (or localhost). On a phone over plain HTTP, the button falls back to the phone's own camera app and uploads the result.
 
 ## Undo
 
@@ -115,7 +132,7 @@ Each client's `vault/` is regenerated after every job and decision: one folder p
 
 - DeepSeek Harness is a developer preview; versions are pinned in `package.json`. It adds about 1.4 GB to `node_modules`.
 - The model reasons before it answers, and reasoning counts against the output cap. `STASIS_REASONING=low` (the default) finishes an assessment in a few minutes; `medium` can take more than twenty.
-- Text files are read directly; photos and videos through the vision route; audio through its transcript. PDFs are stored and listed but not read yet. Without `VISION_*` the agent works from transcripts only.
+- Text files and text PDFs are read directly; photos and videos through the vision route; audio through its transcript. Scanned PDFs are not read (no OCR yet). Without `VISION_*` the agent works from transcripts only.
 - Live captions depend on the browser's speech recognition (Chrome and Safari have it; Firefox does not), and their times are approximate.
-- The server binds to 127.0.0.1. Publishing it needs HTTPS in front (the session cookie is marked Secure when the request is), and there is no password reset by email: an administrator resets a login.
+- The server binds to 127.0.0.1 (`HOST` changes it; the container uses 0.0.0.0, and the agent API accepts loopback callers only either way). Publishing it needs HTTPS in front (the session cookie is marked Secure when the request is), and there is no password reset by email: an administrator resets a login.
 - The clause catalog is a paraphrase for readiness work, not the text of the standard.

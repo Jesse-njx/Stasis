@@ -30,10 +30,10 @@ export async function probe(file: string) {
 
 /** Browser recordings (WebM) usually arrive without a duration or seek index. Rewriting the container adds both; the streams are untouched. */
 export async function makeSeekable(file: string, ext: string) {
-  if (ext !== ".webm") return;
+  if (ext !== ".webm" && ext !== ".weba") return; // .weba: a voice memo from the in-page hold-to-talk button
   const tmp = `${file}.remux.webm`;
   try {
-    await run("ffmpeg", ["-y", "-v", "error", "-i", file, "-c", "copy", tmp], { timeout: 120_000 });
+    await run("ffmpeg", ["-y", "-v", "error", "-i", file, "-c", "copy", "-f", "webm", tmp], { timeout: 120_000 });
     fs.renameSync(tmp, file);
   } catch {
     fs.rmSync(tmp, { force: true }); // keep the original; it still plays from the start

@@ -445,7 +445,8 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 const port = Number(process.env.PORT) || 4100;
-app.listen(port, "127.0.0.1", () => {
+// 127.0.0.1 unless told otherwise (the container sets HOST=0.0.0.0). The agent API checks for a loopback caller either way.
+app.listen(port, process.env.HOST || "127.0.0.1", () => {
   console.log(`Stasis running at http://localhost:${port}`);
   console.log(agent.aiEnabled ? `Agent: ${agent.MODEL} inside DeepSeek Harness, restricted by dsh/policy.json` : "Offline mode: no LLM_API_KEY; using keyword heuristics instead of the agent.");
   agent.init(port);

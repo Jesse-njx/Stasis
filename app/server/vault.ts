@@ -124,6 +124,8 @@ function build() {
 
   for (const it of db.items) {
     copy(`5 Submissions/${it.id} ${safe(it.filename)}`, domain.itemPath(it));
+    // A PDF also gets the text the host extracted from it: exactly what the agent read and quoted.
+    if (domain.itemKind(it) === "pdf" && fs.existsSync(domain.pdfTextPath(it))) copy(`5 Submissions/${it.id} ${safe(it.filename)}.text.txt`, domain.pdfTextPath(it));
     // A recording or photo also gets what was said and what the agent was told it shows, as text an auditor can read.
     const m = it.media;
     if (m && (m.transcript.length || m.looks.length))

@@ -20,6 +20,7 @@ import { assessOffline, draftOffline, ingestOffline } from "./offline.ts";
 import { audit, DATA_DIR, db, inTenant, nextId, ROOT, save, tenantId, tenantIds } from "./store.ts";
 import type { Artifact, Assessment, Item, Job } from "./store.ts";
 import * as media from "./media.ts";
+import * as pdf from "./pdf.ts";
 import { rebuildVault } from "./vault.ts";
 
 const env = process.env;
@@ -373,8 +374,7 @@ async function runWithAgent(job: Job) {
     for (const it of items) {
       it.status = "processing";
       const kind = domain.itemKind(it);
-      if (kind === "pdf") Object.assign(it, { status: "error", error: "PDFs cannot be read yet. Submit the text, or a photo of each page." });
-      else if (domain.isMedia(it)) {
+      if (domain.isMedia(it)) {
         try {
           await media.prepare(it);
           if (kind === "audio" && !it.media?.transcript.length) throw new Error("This recording has no transcript, and no speech-to-text route is configured.");
@@ -384,6 +384,7 @@ async function runWithAgent(job: Job) {
         }
       } else {
         try {
+          if (kind === "pdf") await pdf.prepare(it);
           running.texts.set(it.id, domain.readText(it));
         } catch (err) {
           Object.assign(it, { status: "error", error: err instanceof Error ? err.message : String(err) });
@@ -435,11 +436,22 @@ async function runWithAgent(job: Job) {
   save();
 }
 
-function runOffline(job: Job) {
+async function runOffline(job: Job) {
   if (job.type === "intake") {
     for (const it of db.items.filter((i) => job.items.includes(i.id))) {
       try {
-        if (domain.itemKind(it) !== "text") throw new Error("Images and PDFs need the agent. Set LLM_API_KEY in .env and restart, then retry.");
+        const kind = domain.itemKind(it);
+        if (kind === "audio" && it.media?.transcript.length) {
+          // A voice memo with live captions is read from its transcript; each quote keeps the second it was said.
+          const segs = it.media.transcript;
+          it.artifact = ingestOffline(it.filename, segs.map((s) => s.text).join("\n"));
+          for (const e of it.artifact.evidence) e.at = segs.find((s) => domain.quoteFound(s.text, e.quote.replace(/\.\.\.$/, "")))?.start ?? segs[0].start;
+          it.status = "done";
+          delete it.error;
+          continue;
+        }
+        if (kind === "pdf") await pdf.prepare(it);
+        else if (kind !== "text") throw new Error("Photos, videos and recordings without a transcript need the agent. Set LLM_API_KEY in .env and restart, then retry.");
         it.artifact = ingestOffline(it.filename, domain.readText(it));
         it.status = "done";
         delete it.error;
@@ -528,8 +540,11 @@ const needItems = (ids: string[]) => {
 const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Running) => string | Promise<string> } = {
   get_submission(a) {
     const it = db.items.find((i) => i.id === a.id) ?? refuse(`Unknown submission id: ${a.id}.`);
-    if (domain.itemKind(it) === "pdf") return `${it.id} is a PDF and cannot be read yet. Its filed summary: ${it.artifact?.summary ?? "not filed yet"}`;
-    return domain.sourceText(it);
+    try {
+      return domain.sourceText(it);
+    } catch (err) {
+      return `${it.id} cannot be read (${err instanceof Error ? err.message : String(err)}). Its filed summary: ${it.artifact?.summary ?? "not filed yet"}`;
+    }
   },
 
   // The agent never receives pixels. The host cuts the frames, a vision model answers one question about them,
@@ -647,7 +662,13 @@ const handlers: { [K in ToolName]: (a: z.infer<(typeof schemas)[K]>, run: Runnin
     const person = activePeople().find((p) => p.name.toLowerCase() === a.person.toLowerCase()) ?? refuse(`"${a.person}" is not on the staff roster. Roster: ${rosterText()}.`);
     if (run.notes >= policy.limits.profileNotesPerJob) refuse(`Limit reached: at most ${policy.limits.profileNotesPerJob} profile notes per assessment.`);
     const it = db.items.find((i) => i.id === a.source) ?? refuse(`Unknown submission id: ${a.source}.`);
-    if (domain.itemKind(it) !== "pdf" && !domain.quoteFound(domain.sourceText(it), a.quote)) refuse(`The quote was not found verbatim in ${it.id}. Copy it exactly or drop the note.`);
+    let source = "";
+    try {
+      source = domain.sourceText(it);
+    } catch {
+      refuse(`${it.id} cannot be read, so nothing can be quoted from it.`);
+    }
+    if (!domain.quoteFound(source, a.quote)) refuse(`The quote was not found verbatim in ${it.id}. Copy it exactly or drop the note.`);
     if (db.notes.some((n) => n.person === person.id && domain.slug(n.note) === domain.slug(a.note))) refuse("This note has already been suggested.");
     run.notes++;
     const id = nextId("note");

@@ -1,0 +1,21 @@
+# docker compose up --build   then open http://localhost:4100
+# Settings come from .env (copy .env.example; an empty LLM_API_KEY runs offline).
+services:
+  stasis:
+    build: .
+    image: stasis:latest
+    ports:
+      - "127.0.0.1:${PORT:-4100}:4100"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4100
+      STASIS_DATA_DIR: /data
+    volumes:
+      - stasis-data:/data
+    restart: unless-stopped
+
+volumes:
+  stasis-data:

@@ -221,7 +221,8 @@ function recStopTracks() {
   rec.stream = null;
 }
 // Live captions with their times, from the browser's own speech recognition where it has one.
-function recListen() {
+// `t` holds startedAt, segments, interim, interimAt, speech and recorder; used by the video recorder and the voice memo.
+function listen(t, onChange) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return false;
   const sr = new SR();
@@ -229,31 +230,36 @@ function recListen() {
   sr.interimResults = true;
   sr.lang = navigator.language || "en-US";
   sr.onresult = (ev) => {
-    const now = (performance.now() - rec.startedAt) / 1000;
-    rec.interim = "";
+    const now = (performance.now() - t.startedAt) / 1000;
+    t.interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const text = ev.results[i][0].transcript.trim();
       if (!text) continue;
       if (ev.results[i].isFinal) {
-        rec.segments.push({ start: Math.round((rec.interimAt ?? Math.max(0, now - 2)) * 10) / 10, end: Math.round(now * 10) / 10, text });
-        rec.interimAt = null;
+        t.segments.push({ start: Math.round((t.interimAt ?? Math.max(0, now - 2)) * 10) / 10, end: Math.round(now * 10) / 10, text });
+        t.interimAt = null;
       } else {
-        rec.interimAt ??= now;
-        rec.interim += `${text} `;
+        t.interimAt ??= now;
+        t.interim += `${text} `;
       }
     }
-    recCaptions();
+    onChange();
   };
-  sr.onend = () => rec.recorder?.state === "recording" && rec.speech === sr && sr.start(); // it stops itself after a pause
+  sr.onend = () => {
+    if (t.speech !== sr) return;
+    if (t.recorder?.state === "recording") sr.start(); // it stops itself after a pause
+    else t.onSpeechEnd?.();
+  };
   sr.onerror = () => {};
   try {
     sr.start();
-    rec.speech = sr;
+    t.speech = sr;
     return true;
   } catch {
     return false;
   }
 }
+const recListen = () => listen(rec, recCaptions);
 function recStart() {
   rec.mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
   rec.recorder = new MediaRecorder(rec.stream, rec.mime ? { mimeType: rec.mime, videoBitsPerSecond: 2_500_000 } : undefined);
@@ -319,6 +325,128 @@ $("camera").addEventListener("change", async (e) => {
     toast(err.message);
   }
   refresh(true);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Voice memo: press and hold a "Hold to talk" button, speak, let go and it is sent.
+// Audio only, captioned live like the video recorder; the captions become its transcript.
+
+const PTT_MIN_S = 0.7;
+const PTT_MAX_S = 300;
+const ptt = { holding: false, requestId: null, stream: null, recorder: null, chunks: [], startedAt: 0, segments: [], interim: "", interimAt: null, speech: null, timer: null, button: null, cancelled: false, onSpeechEnd: null };
+
+function pttShow(html) {
+  const box = $("ptt");
+  box.hidden = !html;
+  box.innerHTML = html || "";
+}
+function pttDraw() {
+  const s = (performance.now() - ptt.startedAt) / 1000;
+  const words = [...ptt.segments.map((x) => x.text), ptt.interim.trim()].filter(Boolean).join(" ");
+  pttShow(
+    `<p><span class="rec-dot"></span><b>${mmss(s)}</b> ${ptt.requestId ? `answering ${esc(ptt.requestId)} · ` : ""}release to send, Esc to cancel</p>` +
+      `<p class="ptt-words">${words ? esc(words.slice(-280)) : `<span class="meta">${ptt.speech ? "Listening…" : "Recording. This browser has no live captions; the memo is sent without a transcript."}</span>`}</p>`,
+  );
+  if (s >= PTT_MAX_S) pttRelease();
+}
+function pttStopTracks() {
+  clearInterval(ptt.timer);
+  ptt.stream?.getTracks().forEach((t) => t.stop());
+  ptt.stream = null;
+  ptt.button?.classList.remove("on");
+}
+async function pttPress(button) {
+  if (ptt.holding || ptt.recorder) return;
+  if (!canRecord()) return toast("This browser cannot record from the page. Type the note, or attach a recording.");
+  Object.assign(ptt, { holding: true, cancelled: false, requestId: button.dataset.ptt || null, button, chunks: [], segments: [], interim: "", interimAt: null, speech: null });
+  button.classList.add("on");
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    ptt.holding = false;
+    pttStopTracks();
+    return toast(`The microphone could not be opened (${err.name}). Allow it for this site and try again.`);
+  }
+  // The first press often ends while the browser is still asking for the microphone.
+  if (!ptt.holding) {
+    stream.getTracks().forEach((t) => t.stop());
+    pttStopTracks();
+    return toast("Microphone ready. Press and hold the button while you talk.");
+  }
+  ptt.stream = stream;
+  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+  ptt.recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 64_000 } : undefined);
+  ptt.recorder.ondataavailable = (e) => e.data.size && ptt.chunks.push(e.data);
+  ptt.startedAt = performance.now();
+  ptt.recorder.start(500);
+  listen(ptt, pttDraw);
+  ptt.timer = setInterval(pttDraw, 250);
+  pttDraw();
+}
+async function pttRelease(cancel = false) {
+  if (!ptt.holding) return;
+  ptt.holding = false;
+  ptt.cancelled = cancel;
+  const recorder = ptt.recorder;
+  if (!recorder) return; // still waiting for the microphone; pttPress cleans up
+  const duration = (performance.now() - ptt.startedAt) / 1000;
+  // Wait for the last audio chunk and for the speech recognizer to deliver its final words.
+  const stopped = new Promise((r) => (recorder.onstop = r));
+  const heard = new Promise((r) => {
+    ptt.onSpeechEnd = r;
+    setTimeout(r, 1500);
+  });
+  if (recorder.state !== "inactive") recorder.stop();
+  try {
+    ptt.speech?.stop();
+  } catch {
+    /* already stopped */
+  }
+  if (!ptt.speech) ptt.onSpeechEnd();
+  pttStopTracks();
+  await Promise.all([stopped, heard]);
+  ptt.speech = null;
+  ptt.recorder = null;
+  if (ptt.interim.trim()) ptt.segments.push({ start: Math.round((ptt.interimAt ?? 0) * 10) / 10, end: Math.round(duration * 10) / 10, text: ptt.interim.trim() });
+  if (cancel) return pttShow("");
+  if (duration < PTT_MIN_S) {
+    pttShow("");
+    return toast("Too short. Keep holding the button while you talk, then let go.");
+  }
+  const type = recorder.mimeType || "audio/webm";
+  const blob = new Blob(ptt.chunks, { type });
+  const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "weba";
+  const name = `voice memo ${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}.${ext}`;
+  pttShow(`<p class="meta">Sending ${mmss(duration)} voice memo…</p>`);
+  try {
+    await upload([new File([blob], name, { type })], ptt.requestId, "", { transcript: JSON.stringify(ptt.segments), duration: String(Math.round(duration * 10) / 10) });
+    pttShow("");
+    refresh(true);
+  } catch (err) {
+    pttShow("");
+    toast(err.message);
+  }
+}
+document.addEventListener("pointerdown", (ev) => {
+  const b = ev.target.closest("[data-ptt]");
+  if (!b || ev.button > 0) return;
+  ev.preventDefault();
+  void pttPress(b);
+});
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => void pttRelease());
+window.addEventListener("blur", () => void pttRelease());
+document.addEventListener("contextmenu", (ev) => ev.target.closest("[data-ptt]") && ev.preventDefault());
+// Keyboard: hold Space or Enter on the focused button.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && ptt.holding) return void (ev.preventDefault(), pttRelease(true));
+  const b = ev.target.closest?.("[data-ptt]");
+  if (!b || ev.repeat || (ev.key !== " " && ev.key !== "Enter")) return;
+  ev.preventDefault();
+  void pttPress(b);
+});
+document.addEventListener("keyup", (ev) => {
+  if ((ev.key === " " || ev.key === "Enter") && ev.target.closest?.("[data-ptt]")) void pttRelease();
 });
 
 // ---------------------------------------------------------------------------------------------

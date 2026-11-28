@@ -40,8 +40,9 @@ function requestCard(r, mine) {
     ${
       open && mine
         ? `<div class="drop answer" data-id="${esc(r.id)}">
-             <textarea data-keep="answer-${esc(r.id)}" rows="2" placeholder="Answer in a sentence, drop a photo or file here, or record a video. No formatting needed."></textarea>
+             <textarea data-keep="answer-${esc(r.id)}" rows="2" placeholder="Answer in a sentence, hold to talk, drop a photo or file here, or record a video. No formatting needed."></textarea>
              <footer><button class="btn primary" data-act="answer" data-id="${esc(r.id)}">Send answer</button>
+             <button class="btn ptt" data-ptt="${esc(r.id)}" title="Press and hold, talk, let go to send">Hold to talk</button>
              <button class="btn" data-act="record" data-id="${esc(r.id)}">Record a video</button>
              <button class="btn" data-act="pick" data-id="${esc(r.id)}">Attach a file</button>
              <button class="btn ghost" data-act="dismiss-open" data-id="${esc(r.id)}">Not me / can't answer</button></footer>
@@ -155,7 +156,7 @@ function inbox(s) {
       <div class="panel">
         <h2>Or just say it</h2>
         <textarea data-keep="note" rows="3" placeholder="e.g. We check first parts on every setup but nobody writes it down except on the traveler."></textarea>
-        <p><button class="btn" data-act="note">Add note as ${esc(me)}</button></p>
+        <p><button class="btn" data-act="note">Add note as ${esc(me)}</button> <button class="btn ptt" data-ptt="" title="Press and hold, talk, let go to send">Hold to talk</button> <span class="meta">a voice memo: hold, talk, let go</span></p>
       </div>
       <div class="panel">
         <h2>Stasis is asking ${esc(me)} <span class="meta">${mine.length} open</span></h2>
@@ -171,7 +172,7 @@ function inbox(s) {
               .map(
                 (i) => `<li class="${esc(i.status)}">
                 <div><span class="id">${src(i.id)}</span> <b>${esc(i.artifact?.title ?? i.filename)}</b>${i.requestId ? ` <span class="chip">answers ${esc(i.requestId)}</span>` : ""}</div>
-                <div class="meta">${esc(i.filename)} · ${esc(i.by)} · ${esc(when(i.at))}${i.media && i.kind !== "image" ? ` · ${mmss(i.media.duration)}${i.media.transcript.length ? " · transcript" : ""}${i.media.looks.length ? ` · agent looked ${i.media.looks.length}×` : ""}` : ""}</div>
+                <div class="meta">${esc(i.filename)} · ${esc(i.by)} · ${esc(when(i.at))}${i.pages ? ` · ${i.pages} page${i.pages === 1 ? "" : "s"} read` : ""}${i.media && i.kind !== "image" ? ` · ${mmss(i.media.duration)}${i.media.transcript.length ? " · transcript" : ""}${i.media.looks.length ? ` · agent looked ${i.media.looks.length}×` : ""}` : ""}</div>
                 ${i.artifact ? `<div class="sum">${esc(i.artifact.summary)}</div><div class="meta">${[...new Set(i.artifact.evidence.map((e) => e.clause))].map((c) => `<span class="chip">${esc(c)}</span>`).join(" ")}${i.artifact.flags.map((f) => ` <span class="chip flag ${esc(f.severity)}" title="${esc(f.text)}">flag ${esc(f.clause)}</span>`).join("")}</div>` : ""}
                 ${i.status === "error" ? `<div class="err">${esc(i.error)} <button class="btn small" data-act="retry" data-id="${esc(i.id)}">Retry</button></div>` : i.status !== "done" ? `<div class="meta working">${esc(i.status)}…</div>` : ""}
               </li>`,

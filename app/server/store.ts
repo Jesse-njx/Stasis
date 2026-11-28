@@ -52,6 +52,7 @@ export type Item = {
   artifact?: Artifact;
   requestId?: string; // set when this submission answers a staff request
   media?: Media;
+  pages?: number; // a PDF whose text has been extracted
   assessed?: boolean; // an assessment has already taken this submission into account
 };
 export type Assessment = {
