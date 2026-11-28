@@ -507,15 +507,21 @@ $("form-pw").addEventListener("submit", async (e) => {
 
 // Demo sign-in, grouped so a visitor finds the client (owner, also the administrator) and a worker at once.
 function demoLogin(demo) {
-  const btn = (p, cls = "") => `<button class="demo-person ${cls}" data-act="demo-login" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span>${esc(p.role)}</span></button>`;
   const owner = demo.people.filter((p) => /owner/i.test(p.role));
   const worker = demo.people.filter((p) => /supervisor/i.test(p.role));
   const team = demo.people.filter((p) => !owner.includes(p) && !worker.includes(p));
-  const group = (label, sub, people, cls) => (people.length ? `<div class="demo-group ${cls}"><span class="demo-label">${label} <span class="meta">${sub}</span></span><div class="demo-row">${people.map((p) => btn(p, cls)).join("")}</div></div>` : "");
-  return `<h4>Demo — step in as:</h4><p class="meta">${esc(demo.client)}. One click, no password.</p>
-    ${group("Client", "owner · admin · signs", owner, "client")}
-    ${group("Worker", "shop-floor supervisor", worker, "worker")}
-    ${group("Team", "operators and office", team, "team")}`;
+  const initials = (n) => esc(n.split(" ").map((w) => w[0]).join("").slice(0, 2));
+  const role = (p, cls, label, what) => `<button class="role ${cls}" data-act="demo-login" data-id="${esc(p.id)}">
+      <span class="role-top"><span class="role-tag">${label}</span><span class="role-go" aria-hidden="true">→</span></span>
+      <span class="role-who"><span class="role-avatar">${initials(p.name)}</span><span><b>${esc(p.name)}</b><span>${esc(p.role)}</span></span></span>
+      <span class="role-what">${what}</span>
+    </button>`;
+  return `<div class="demo-head"><h2>Step into the live demo</h2><p>${esc(demo.client)} · one click, no password</p></div>
+    <div class="roles">
+      ${owner.map((p) => role(p, "client", "Client · Admin", "Readiness map, sign-offs, roster and logins")).join("")}
+      ${worker.map((p) => role(p, "worker", "Worker", "The agent's questions, answered from the floor")).join("")}
+    </div>
+    ${team.length ? `<div class="team"><span class="team-label">Team</span>${team.map((p) => `<button class="team-chip" data-act="demo-login" data-id="${esc(p.id)}"><b>${esc(p.name)}</b> ${esc(p.role)}</button>`).join("")}</div>` : ""}`;
 }
 
 function showAuth(info) {
@@ -528,7 +534,7 @@ function showAuth(info) {
   $("auth").hidden = false;
   document.title = "Stasis · Sign in";
   const show = (demo) => {
-    $("demo-login").hidden = !demo;
+    $("demo-login").hidden = $("auth-or").hidden = !demo;
     if (demo) $("demo-login").innerHTML = demoLogin(demo);
   };
   if (info) show(info.demo);
