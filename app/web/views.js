@@ -148,7 +148,7 @@ function sunburst(s, ctx) {
 
 /** Evidence flow: every submission on the left, every clause on the right, one band per piece of filed evidence. */
 function sankey(s) {
-  const W = 760, H = 440, x0 = 168, x1 = W - 178, nodeW = 8, gapL = 6, gapR = 4;
+  const W = 460, H = 560, x0 = 118, x1 = W - 52, nodeW = 7, gapL = 7, gapR = 5;
   const clauses = s.clauses;
   const cIndex = new Map(clauses.map((c, i) => [c.id, i]));
   const links = [];
@@ -208,11 +208,11 @@ function sankey(s) {
   const leftNodes = [...left.values()]
     .map((n) => `<g class="sk-node item" data-hl data-item="${esc(n.it.id)}" data-tip="${esc(`${n.it.id} · ${n.it.artifact?.title ?? n.it.filename}|from ${n.it.by} · evidence for ${plural(n.n, "clause")}`)}">
         <rect x="${x0}" y="${n.y.toFixed(1)}" width="${nodeW}" height="${Math.max(n.h, 2).toFixed(1)}" rx="2"></rect>
-        <text x="${x0 - 8}" y="${(n.y + n.h / 2 + 3.5).toFixed(1)}" text-anchor="end">${esc(short(n.it.artifact?.title ?? n.it.filename, 26))}</text>
+        <text x="${x0 - 8}" y="${(n.y + n.h / 2 + 3.5).toFixed(1)}" text-anchor="end">${esc(short(n.it.artifact?.title ?? n.it.filename, 17))}</text>
       </g>`)
     .join("");
   // Labels need about 12px each; nudge them apart where small nodes sit close together.
-  const labelY = (nodes, minGap = 12.5) => {
+  const labelY = (nodes, minGap = 14) => {
     const ys = nodes.map((n) => n.y + n.h / 2 + 3.5);
     for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + minGap);
     const over = ys.at(-1) - (H - 2);
@@ -226,7 +226,7 @@ function sankey(s) {
       return `<g class="sk-node clause ${st}" data-hl data-clause="${esc(n.c.id)}" data-st="${st}" data-act="open-clause" data-id="${esc(n.c.id)}" data-tip="${esc(tipFor(n.c))}">
         <rect x="${x1}" y="${n.y.toFixed(1)}" width="${nodeW}" height="${n.h.toFixed(1)}" rx="2"></rect>
         ${Math.abs(rY[i] - (n.y + n.h / 2 + 3.5)) > 2 ? `<path class="sk-leader" d="M${x1 + nodeW + 1} ${(n.y + n.h / 2).toFixed(1)}L${x1 + nodeW + 6} ${(rY[i] - 3.5).toFixed(1)}"></path>` : ""}
-        <text x="${x1 + nodeW + 8}" y="${rY[i].toFixed(1)}"><tspan class="sk-id">${esc(n.c.id)}</tspan> ${esc(short(n.c.title, 20))}</text>
+        <text x="${x1 + nodeW + 7}" y="${rY[i].toFixed(1)}" class="sk-id">${esc(n.c.id)}</text>
       </g>`;
     })
     .join("");
@@ -288,16 +288,16 @@ function map(s, ctx) {
       <div class="cmd-title">${label("ISO 9001:2015 · Audit readiness")}<h1>${esc(s.tenant.name)}</h1></div>
       <div class="cmd-actions"><span class="muted small mono">${ctx.checking ? `<span class="pulse">checking 22 clauses…</span>` : `checked ${esc(when(s.assessedAt)) || "never"}`}</span><button class="btn" data-act="assess" ${ctx.checking ? "disabled" : ""}>${ctx.checking ? "Checking…" : "Re-check"}</button><a class="btn primary" href="${esc(url("/api/audit-pack.md"))}">Readiness pack ↓</a></div>
     </header>
-    <section class="stats">
-      ${stat("covered", "Covered")}${stat("partial", "Partial")}${stat("gap", "Gaps")}${stat("na", "N/A")}
-      <a class="stat neutral" href="#/decisions"><span class="stat-n" data-from="${prevR ? pending.length : 0}" data-to="${pending.length}">${pending.length}</span><span class="stat-l">To sign</span></a>
-      <a class="stat neutral" href="#/inbox"><span class="stat-n" data-from="${prevR ? filed : 0}" data-to="${filed}">${filed}</span><span class="stat-l">Files · ${quotes} quotes</span></a>
-    </section>
-    <div class="strip">
-      ${overdue.map((g) => `<button class="alert" data-act="open-clause" data-id="7.1.5"><span class="alert-dot" aria-hidden="true"></span><b class="mono">${esc(g.gauge_id)}</b><span class="alert-text">${esc(g.type || "Gauge")} overdue for calibration · <b>${dayDiff(today(), g.due)} days</b></span><span class="alert-go">7.1.5 →</span></button>`).join("")}
-      <aside class="side-rail">
-        <section class="panel">
-          <header class="panel-head">${label("Waiting on people")}<span class="mono muted">${openReq.length + pending.length}</span></header>
+    <div class="stage">
+      <aside class="left-col">
+        <section class="stats">
+          ${stat("covered", "Covered")}${stat("partial", "Partial")}${stat("gap", "Gaps")}${stat("na", "N/A")}
+          <a class="stat neutral" href="#/decisions"><span class="stat-n" data-from="${prevR ? pending.length : 0}" data-to="${pending.length}">${pending.length}</span><span class="stat-l">To sign</span></a>
+          <a class="stat neutral" href="#/inbox"><span class="stat-n" data-from="${prevR ? filed : 0}" data-to="${filed}">${filed}</span><span class="stat-l">Files · ${quotes} quotes</span></a>
+        </section>
+        ${overdue.map((g) => `<button class="alert" data-act="open-clause" data-id="7.1.5"><span class="alert-dot" aria-hidden="true"></span><span class="alert-body"><b class="mono">${esc(g.gauge_id)}</b> ${esc(g.type || "Gauge")} overdue<span class="alert-days">${dayDiff(today(), g.due)} days</span></span><span class="alert-go">7.1.5 →</span></button>`).join("")}
+        <section class="panel people">
+          <header class="panel-head">${label("Waiting on people")}<span class="mono">${openReq.length + pending.length}</span></header>
           <div class="faces">
             ${pending.length ? `<a class="face" href="#/decisions" data-tip="${esc(`Sign-off|${pending.length} decision${pending.length === 1 ? "" : "s"} for ${signers.join(" or ")}`)}"><span class="avatar">${initials(signers[0] ?? "?")}</span><b class="face-n">${pending.length}</b><span class="face-l">sign</span></a>` : ""}
             ${[...people].map(([name, n]) => `<a class="face" href="#/inbox" data-tip="${esc(`${name}|${n} open question${n === 1 ? "" : "s"} from the agent`)}"><span class="avatar">${initials(name)}</span><b class="face-n">${n}</b><span class="face-l">${esc(name.split(" ")[0])}</span></a>`).join("")}
@@ -305,14 +305,12 @@ function map(s, ctx) {
           </div>
         </section>
       </aside>
-    </div>
-    <div class="stage">
       <section class="panel hero-viz">
-        <header class="panel-head">${label("Clause map")}<span class="muted small">hover · click a clause</span></header>
+        <header class="panel-head">${label("Clause map · ISO 9001 clauses 4–10")}<span class="muted small">hover · click a clause</span></header>
         ${sunburst(s, ctx)}
       </section>
       <section class="panel flow-viz">
-        <header class="panel-head">${label("Evidence flow · dump → clauses")}<span class="muted small">${s.items.length} files → ${s.clauses.filter((c) => c.evidence.length).length}/${s.clauses.length} clauses</span></header>
+        <header class="panel-head">${label("Evidence flow")}<span class="muted small">${s.items.length} files → ${s.clauses.filter((c) => c.evidence.length).length}/${s.clauses.length} clauses</span></header>
         ${sankey(s)}
       </section>
     </div>

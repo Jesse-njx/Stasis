@@ -836,3 +836,37 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
   .demo-switch .label { display: none; }
   .demo-switch select { width: auto; max-width: 46vw; padding: 5px 24px 5px 8px; font-size: var(--fs-xs); }
 }
+
+/* Readiness layout v2: stats on the left, the clause map as the centrepiece, evidence flow on the right */
+.stage { grid-template-columns: 232px minmax(0, 1.12fr) minmax(0, 1fr); gap: var(--s3); align-items: stretch; }
+.left-col { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.left-col .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
+.left-col .stats > a.stat:first-of-type { margin-left: 0; }
+.left-col .stat { padding: 10px 12px; }
+.left-col .stat-n { font-size: 34px; }
+.left-col .stat.neutral { background: var(--bg-1); }
+.left-col .stat.neutral .stat-n { font-size: 28px; }
+.left-col .alert { margin: 0; flex-direction: column; align-items: flex-start; gap: 6px; padding: var(--s3); }
+.alert-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; font-size: var(--fs-sm); color: var(--text-2); }
+.alert-days { display: block; width: 100%; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; color: var(--gap); line-height: 1.1; }
+.left-col .alert-dot { position: absolute; top: 14px; right: 14px; }
+.left-col .alert { position: relative; }
+.left-col .people { padding: var(--s3); flex: 1; }
+.left-col .people .panel-head { margin-bottom: var(--s2); }
+.left-col .people .panel-head .mono { font-size: var(--fs-lg); color: var(--text); }
+.hero-viz { justify-content: center; }
+.hero-viz .sunburst { max-height: none; width: 100%; max-width: 620px; }
+.flow-viz .sankey { max-height: 640px; }
+.sankey .sk-node text { font-size: 12px; }
+.sankey text.sk-id { font: 500 11.5px var(--mono); fill: var(--text-2); }
+.sankey .sk-node.clause.gap text.sk-id { fill: var(--gap); }
+@media (max-width: 1200px) {
+  .stage { grid-template-columns: minmax(0, 1fr); }
+  .left-col .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .left-col { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .hero-viz .sunburst { max-width: 520px; }
+}
+@media (max-width: 640px) {
+  .left-col .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sankey .sk-node text { font-size: 13px; }
+}

@@ -109,7 +109,7 @@ function choreograph(view, r, mode) {
   };
   if (r === "map" && mode === "enter") {
     enter(q(".cmd-head > *"), { y: -10 }, 0, { stagger: 0.06, duration: 0.5 });
-    enter(q(".stat"), { y: 16 }, 0.05, { stagger: 0.05, duration: 0.6 });
+    enter(q(".stat"), { x: -16 }, 0.05, { stagger: 0.05, duration: 0.6 });
     enter(q(".sb-halo, .sb-ticks"), {}, 0.15, { duration: 1.2 });
     enter(q(".sb-g"), { scale: 0.55, rotation: -40, svgOrigin: "210 210" }, 0.15, { svgOrigin: "210 210", stagger: 0.05, duration: 0.9 });
     enter(q(".sb-c"), { scale: 0.8, svgOrigin: "210 210" }, 0.3, { svgOrigin: "210 210", stagger: 0.022, duration: 0.7 });
@@ -121,7 +121,7 @@ function choreograph(view, r, mode) {
       l.style.strokeDashoffset = `${len}`;
     }
     if (links.length) tl.to(links, { strokeDashoffset: 0, duration: 1, ease: "power2.inOut", stagger: 0.008, onComplete: () => links.forEach((l) => (l.style.strokeDasharray = l.style.strokeDashoffset = "")) }, 0.45);
-    enter(q(".strip > *"), { x: 18 }, 0.55, { stagger: 0.08, duration: 0.6 });
+    enter(q(".left-col .alert, .left-col .people"), { x: -18 }, 0.55, { stagger: 0.08, duration: 0.6 });
     enter(q(".mx-col"), { y: 18 }, 0.7, { stagger: 0.05, duration: 0.6 });
     enter(q(".gauges"), { y: 12 }, 0.85, { duration: 0.6 });
     enter(q(".tl-bar, .tl-over"), { scaleX: 0, opacity: 1, transformOrigin: "left center" }, 0.95, { scaleX: 1, stagger: 0.06, duration: 0.8 });
