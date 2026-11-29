@@ -689,12 +689,12 @@ tr.bad td:first-child { box-shadow: inset 2px 0 0 var(--gap); }
 .strip .alert-text b { color: var(--gap); }
 .side-rail .panel { padding: var(--s2) var(--s3); height: 100%; display: flex; align-items: center; gap: var(--s4); }
 .side-rail .panel-head { margin: 0; flex-direction: column; align-items: flex-start; gap: 0; }
-.faces { display: flex; gap: var(--s2); }
+.faces { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s2); padding-top: 4px; }
 .face { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; color: inherit; text-decoration: none; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-3); font: 600 11px var(--mono); transition: transform var(--t2) var(--ease), border-color var(--t1) var(--ease); }
 .face:hover .avatar { transform: translateY(-2px); border-color: var(--text); }
 .face-n { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--partial); color: #1a1100; font: 700 10.5px/18px var(--mono); text-align: center; }
-.face-l { font: 500 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.face-l { max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 
 /* The two centre charts */
 .stage { display: grid; grid-template-columns: minmax(330px, 0.82fr) minmax(0, 1.18fr); gap: var(--s3); align-items: stretch; }
