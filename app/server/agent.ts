@@ -283,10 +283,10 @@ let pumping = false;
 // Jobs from every tenant wait in one line. A job carries its tenant; the agent never names one.
 const queue: { tenant: string; id: string }[] = [];
 
-export function enqueue(type: Job["type"], opts: { items?: string[]; clause?: string; attempt?: number; front?: boolean; full?: boolean } = {}) {
+export function enqueue(type: Job["type"], opts: { items?: string[]; clause?: string; attempt?: number; front?: boolean; full?: boolean; offline?: boolean } = {}) {
   if (opts.full) db.fullCheck = true;
   if (type === "assess" && db.jobs.some((j) => j.type === "assess" && j.status === "queued")) return;
-  db.jobs.push({ id: nextId("job"), type, items: opts.items ?? [], clause: opts.clause, status: "queued", createdAt: new Date().toISOString(), calls: 0, refused: 0, ...(opts.attempt ? { attempt: opts.attempt } : {}) });
+  db.jobs.push({ id: nextId("job"), type, items: opts.items ?? [], clause: opts.clause, status: "queued", createdAt: new Date().toISOString(), calls: 0, refused: 0, ...(opts.attempt ? { attempt: opts.attempt } : {}), ...(opts.offline ? { offline: true } : {}) });
   queue[opts.front ? "unshift" : "push"]({ tenant: tenantId(), id: db.jobs.at(-1)!.id });
   if (db.jobs.length > 200) db.jobs.splice(0, db.jobs.filter((j) => j.status === "done" || j.status === "error").length > 150 ? 50 : 0);
   save();
@@ -294,12 +294,13 @@ export function enqueue(type: Job["type"], opts: { items?: string[]; clause?: st
 }
 
 // Groups queued submissions into intake jobs and makes sure an assessment follows.
-export function queueSubmissions() {
+// offline: run these jobs on the keyword heuristics even when a model is configured (used to seed the demo client).
+export function queueSubmissions(offline = false) {
   const queued = db.items.filter((i) => i.status === "queued" && !db.jobs.some((j) => j.status !== "done" && j.status !== "error" && j.items.includes(i.id)));
   if (!queued.length) return;
   let batch: string[] = [];
   let size = 0;
-  const flush = () => batch.length && (enqueue("intake", { items: batch }), (batch = []), (size = 0));
+  const flush = () => batch.length && (enqueue("intake", { items: batch, offline }), (batch = []), (size = 0));
   for (const it of queued) {
     const isText = domain.itemKind(it) === "text";
     if (!isText || batch.length >= 4 || size + it.size > 40_000) flush();
@@ -308,7 +309,7 @@ export function queueSubmissions() {
     if (!isText) flush();
   }
   flush();
-  enqueue("assess");
+  enqueue("assess", { offline });
 }
 
 async function pump() {
@@ -332,7 +333,7 @@ async function pump() {
         agent.currentTenant = tenant;
         save();
         try {
-          await (aiEnabled ? runWithAgent(job) : runOffline(job));
+          await (aiEnabled && !job.offline ? runWithAgent(job) : runOffline(job));
           job.status = "done";
         } catch (err) {
           job.status = "error";
@@ -341,7 +342,7 @@ async function pump() {
           // The model endpoint stalls or drops calls now and then. Such a job is tried again, twice at most,
           // and an intake retry covers only the submissions that were not filed yet.
           const attempt = job.attempt ?? 1;
-          const upstream = aiEnabled && agent.status !== "locked" && /run failed|did not finish in time/.test(job.error);
+          const upstream = aiEnabled && !job.offline && agent.status !== "locked" && /run failed|did not finish in time/.test(job.error);
           if (upstream && attempt < MAX_ATTEMPTS && (job.type !== "intake" || left.length)) {
             job.note = `Model endpoint problem; retrying (attempt ${attempt + 1} of ${MAX_ATTEMPTS}).`;
             for (const it of left) it.status = "queued";

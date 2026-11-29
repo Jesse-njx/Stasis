@@ -91,6 +91,7 @@ app.post("/api/auth/demo", (req, res) => {
   if (!DEMO_LOGIN || !hasTenant("riverside") || !inTenant("riverside", () => db.tenant.demo)) return fail(res, 404, "Demo sign-in is off.");
   const user = users.forPerson("riverside", clean(req.body?.person, 20));
   if (!user) return fail(res, 404, "Unknown demo person.");
+  seedDemo();
   signIn(req, res, user);
 });
 app.post("/api/auth/password", (req, res) => {
@@ -274,9 +275,8 @@ api.post("/requests/:id/dismiss", T((req, res) => {
   res.json(r);
 }));
 
-api.post("/demo", T((_req, res) => {
-  if (!db.tenant.demo) return fail(res, 400, "The demo dump belongs to the demo client only.");
-  if (!need(res, me(res).isAdmin, "an administrator")) return;
+// Adds the Riverside demo files that are not in the vault yet and queues them. Call inside the demo tenant.
+function loadDemoDump(offline = false) {
   const dir = path.join(ROOT, "demo-data");
   const manifest: Record<string, string> = JSON.parse(fs.readFileSync(path.join(dir, "_submitters.json"), "utf8"));
   const have = new Set(db.items.map((i) => i.filename));
@@ -287,8 +287,25 @@ api.post("/demo", T((_req, res) => {
     added++;
   }
   save();
-  agent.queueSubmissions();
-  res.json({ added });
+  agent.queueSubmissions(offline);
+  return added;
+}
+
+// A demo visitor should land on a filled board, not an empty one: when the demo client has nothing in it,
+// the dump is loaded and filed on the offline heuristics, which takes well under a second and needs no model.
+function seedDemo() {
+  if (!DEMO_LOGIN || !hasTenant("riverside")) return;
+  inTenant("riverside", () => {
+    if (!db.tenant.demo || db.items.length) return;
+    const added = loadDemoDump(true);
+    if (added) audit("rule", `Demo client seeded with ${added} files from the Riverside demo dump (offline heuristics).`);
+  });
+}
+
+api.post("/demo", T((_req, res) => {
+  if (!db.tenant.demo) return fail(res, 400, "The demo dump belongs to the demo client only.");
+  if (!need(res, me(res).isAdmin, "an administrator")) return;
+  res.json({ added: loadDemoDump() });
 }));
 
 api.post("/reset", T(async (_req, res) => {
@@ -458,6 +475,7 @@ const host = process.env.HOST || "0.0.0.0";
 app.listen(port, host, () => {
   console.log(`Stasis running at http://localhost:${port} (listening on ${host})`);
   console.log(agent.aiEnabled ? `Agent: ${agent.MODEL} inside DeepSeek Harness, restricted by dsh/policy.json` : "Offline mode: no LLM_API_KEY; using keyword heuristics instead of the agent.");
+  seedDemo();
   agent.init(port);
 });
 

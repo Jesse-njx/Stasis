@@ -140,6 +140,7 @@ export type Job = {
   error?: string;
   note?: string;
   attempt?: number; // 2 or 3 when this job is an automatic retry
+  offline?: boolean; // run on the keyword heuristics even when a model is configured (the demo seed)
 };
 export type AuditEntry = {
   at: string;

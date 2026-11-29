@@ -75,6 +75,17 @@ describe("demo doors", () => {
     assert.equal(s.me.isAdmin, true, "the consultant administers the roster");
     assert.equal(s.me.canSign, false, "the owner signs, not the consultant");
   });
+
+  test("a demo sign-in lands on a filled board: the dump is already filed and assessed", async () => {
+    const c = srv.client();
+    await c.demo(JAMAL); // not an administrator, so could not load the dump themself
+    const s = await c.idle();
+    assert.ok(s.items.length >= 14, `items ${s.items.length}`);
+    assert.ok(s.assessedAt, "the clauses are assessed");
+    assert.ok(s.readiness.percent > 0, `readiness ${s.readiness.percent}%`);
+    assert.ok(s.gauges.length > 0, "the gauge register is filled");
+    assert.ok(s.jobs.every((j: any) => j.offline), "the seed runs on the offline heuristics");
+  });
 });
 
 describe("roles", () => {
