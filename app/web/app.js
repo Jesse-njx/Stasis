@@ -2,7 +2,6 @@
 // This module owns the render loop, the motion system (count-ups, the donut sweep, route and drawer transitions),
 // uploads, the in-page recorder and sign-in. views.js turns state into HTML.
 import { views, snapshot } from "./views.js";
-import { gestureSupported, startGestures } from "./gesture.js";
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -142,28 +141,6 @@ function choreograph(view, r, mode) {
   } else counts(view);
   return tl.duration();
 }
-// The Dump Moment: files that were just dropped (or the demo dump) fly from where they were dropped,
-// arc into the submissions grid and land with a bounce. The thesis, "just dump", made visible.
-function dumpMoment(view) {
-  const gsap = G();
-  const cards = [...view.querySelectorAll(".items li.new")];
-  if (!gsap || reduced() || !cards.length) return;
-  view.querySelector(".items")?.classList.add("flying"); // GSAP owns these cards, not the CSS fade
-  const zone = view.querySelector(".drop.big")?.getBoundingClientRect();
-  const from = ui.dropPoint ?? (zone ? { x: zone.left + zone.width / 2, y: zone.top + zone.height / 2 } : { x: innerWidth / 2, y: innerHeight / 2 });
-  ui.dropPoint = null;
-  const stagger = Math.min(0.07, 1.1 / cards.length);
-  cards.forEach((el, i) => {
-    const r = el.getBoundingClientRect();
-    const dx = from.x - (r.left + r.width / 2), dy = from.y - (r.top + r.height / 2);
-    const at = i * stagger;
-    // Different eases on x and y bend the straight line into an arc.
-    gsap.fromTo(el, { x: dx, opacity: 0, scale: 0.35, rotation: (Math.random() - 0.5) * 40 }, { x: 0, opacity: 1, scale: 1, rotation: 0, duration: 0.7, delay: at, ease: "power2.out", clearProps: "opacity,scale,rotation,x" });
-    gsap.fromTo(el, { y: dy - 60 }, { y: 0, duration: 0.8, delay: at, ease: "bounce.out", clearProps: "y,transform" });
-  });
-  ui.animUntil = Math.max(ui.animUntil, Date.now() + Math.round((cards.length * stagger + 0.9) * 1000));
-}
-
 // Clauses whose status changed since the person last looked pop once, with a ring.
 function pulseChanged(q, tl, at) {
   const arcs = q(".sb-c.changed");
@@ -189,10 +166,9 @@ function showTip(el, x, y) {
   tip.style.transform = `translate(${Math.min(x + 14, innerWidth - w - 8)}px, ${Math.max(8, y - h - 12)}px)`;
 }
 const hideTip = () => tip.classList.remove("on");
-function highlight(el, fromRing) {
+function highlight(el) {
   const root = $("view").querySelector(".cmd");
   if (!root) return;
-  if (!fromRing) ring?.highlight(null);
   for (const x of root.querySelectorAll(".hl")) x.classList.remove("hl");
   if (!el) return root.classList.remove("has-hl");
   const { clause: c, item: it, group: g } = el.dataset;
@@ -215,7 +191,6 @@ function highlight(el, fromRing) {
   }
   ls.forEach((l) => l.classList.add("hl"));
   root.classList.add("has-hl");
-  if (!fromRing) ring?.highlight(cs);
 }
 let hoverEl = null;
 document.addEventListener("mouseover", (e) => {
@@ -250,94 +225,6 @@ document.addEventListener("keydown", (e) => {
     e.target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   }
 });
-
-// ---------------------------------------------------------------------------------------------
-// The 3D clause map and gesture mode. Both load lazily: three.js only when Readiness renders,
-// MediaPipe only when someone switches gesture mode on. Without WebGL the 2D map stays.
-
-const ring3dOk = (() => {
-  if (new URLSearchParams(location.search).get("webgl") === "0") return false;
-  try {
-    const c = document.createElement("canvas");
-    return Boolean(c.getContext("webgl2") || c.getContext("webgl"));
-  } catch {
-    return false;
-  }
-})();
-let ring = null;
-let ringLoading = null;
-let gesture = null;
-function ringHover(id, x, y) {
-  const el = id ? $("view").querySelector(`.sb-c[data-clause="${CSS.escape(id)}"]`) : null;
-  if (!el) {
-    hideTip();
-    highlight(null, true);
-    return;
-  }
-  showTip(el, x, y);
-  highlight(el, true);
-}
-function openClause(id) {
-  ui.openClause = id;
-  renderDrawer(true);
-}
-function mountRing(view, s, mode) {
-  const host = view.querySelector("[data-ring]");
-  if (!host || !ring3dOk) return 0;
-  if (ring) return ring.mount(host, s, { filter: ui.filter, assemble: Boolean(mode) });
-  ringLoading ??= import("./ring3d.js")
-    .then((m) => {
-      ring = m.createRing({ onHover: ringHover, onOpen: openClause });
-      window.__ring = ring; // fps and quality readout for whoever is checking performance
-      const now = $("view").querySelector("[data-ring]");
-      if (now && ui.state) {
-        const seconds = ring.mount(now, ui.state, { filter: ui.filter, assemble: true });
-        ui.animUntil = Math.max(ui.animUntil, Date.now() + Math.round(seconds * 1000) + 60);
-      }
-    })
-    .catch((err) => console.warn("3D clause map unavailable; staying on the 2D map.", err));
-  return 0;
-}
-async function toggleGesture() {
-  if (gesture) return gesture.stop("button");
-  if (!ring) return toast("The 3D clause map is still loading.");
-  try {
-    const sens = 5.2; // a hand sweep across the camera is most of a turn
-    let cur = null;
-    gesture = await startGestures({
-      loadVision: () => import("./vendor/mediapipe/vision_bundle.mjs"),
-      wasmUrl: new URL("vendor/mediapipe/wasm", document.baseURI).href,
-      modelUrl: new URL("vendor/mediapipe/hand_landmarker.task", document.baseURI).href,
-      legend: [["Open palm", "move to spin the dial"], ["Pinch", "open the clause you point at"], ["Two hands", "spread or close to zoom"]],
-      onFrame: (f) => {
-        if (f.lost || !f.hands.length) return ring.setCursor(null); // frozen until a hand is back
-        if (f.hands.length === 2) {
-          ring.setCursor(null);
-          return ring.zoomBy(f.dSpread * 9);
-        }
-        const h = f.hands[0];
-        // The hand's pinch point, mapped onto the dial's box with a little gain so the edges are reachable.
-        cur = { x: Math.min(1, Math.max(0, 0.5 + (h.px - 0.5) * 1.5)), y: Math.min(1, Math.max(0, 0.5 + (h.py - 0.5) * 1.5)) };
-        ring.setCursor(cur, h.pinch);
-        if (h.open && !f.reacquired) ring.rotateBy(h.dx * sens, h.dy * 1.2);
-        if (h.pinchStart) {
-          const id = ring.pickNearest();
-          if (id) openClause(id);
-        }
-      },
-      onStop: (reason) => {
-        gesture = null;
-        ring?.setCursor(null);
-        if (reason !== "route" && ui.state) render();
-        if (reason === "camera off") toast("Camera off, so gesture mode is off.");
-      },
-    });
-    render();
-  } catch (err) {
-    gesture = null;
-    toast(err?.name === "NotAllowedError" ? "Camera permission was refused. Gesture mode stays off; the mouse still works." : `Gesture mode could not start: ${err?.message ?? err}`);
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Render loop
@@ -398,7 +285,7 @@ function render() {
     const prev = ui.mapSnap;
     const isChecking = checking();
     const changed = Boolean(prev && snap && s.assessedAt !== prev.assessedAt && !isChecking);
-    ctx = { mode: entering ? "enter" : changed ? "update" : null, prev, checking: isChecking, gestureOk: ring3dOk && gestureSupported(), gesture: Boolean(gesture) };
+    ctx = { mode: entering ? "enter" : changed ? "update" : null, prev, checking: isChecking };
     if (snap && !isChecking) ui.mapSnap = snap;
   } else ctx = { mode: entering ? "enter" : null, seenItems: ui.seenItems, seenAudit: ui.seenAudit };
 
@@ -426,13 +313,10 @@ function render() {
   }
   hideTip();
   hoverEl = null;
-  const ringSeconds = r === "map" ? mountRing(view, s, ctx.mode) : 0;
-  if (r !== "map" && gesture) gesture.stop("route");
   if (ctx.mode) {
-    const seconds = Math.max(choreograph(view, r, ctx.mode), ringSeconds);
+    const seconds = choreograph(view, r, ctx.mode);
     ui.animUntil = Date.now() + Math.round(seconds * 1000) + 60;
   }
-  if (r === "inbox" && !entering && s.items.some((it) => !ui.seenItems.has(it.id))) dumpMoment(view);
   for (const it of s.items) ui.seenItems.add(it.id);
   if (r === "agent") ui.seenAudit = s.audit[0] ? `${s.audit[0].at}|${s.audit[0].detail}` : null;
   ui.route = r;
@@ -916,7 +800,6 @@ document.addEventListener("click", async (ev) => {
       ui.openClause = d.id;
       return renderDrawer(true);
     } else if (d.act === "close") return closeDrawer();
-    else if (d.act === "gesture") return toggleGesture();
     else if (d.act === "filter") {
       ui.filter = ui.filter === d.id ? null : d.id;
       return render();
@@ -945,11 +828,7 @@ document.addEventListener("click", async (ev) => {
       await post("/api/assess");
       setTimeout(() => refresh(true), 1450);
       return;
-    } else if (d.act === "demo") {
-      const b = t.getBoundingClientRect();
-      ui.dropPoint = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-      await post("/api/demo");
-    }
+    } else if (d.act === "demo") await post("/api/demo");
     else if (d.act === "reset") {
       if (!confirm("Delete every submission, decision and request of this client? The roster and logins are kept.")) return;
       await post("/api/reset");
@@ -1046,7 +925,6 @@ document.addEventListener("drop", async (e) => {
   e.preventDefault();
   zone.classList.remove("over");
   try {
-    ui.dropPoint = { x: e.clientX, y: e.clientY };
     await upload([...e.dataTransfer.files], zone.dataset.id || null);
   } catch (err) {
     toast(err.message);
@@ -1062,22 +940,8 @@ document.addEventListener("toggle", (e) => e.target.dataset?.dir && ui.dirs.set(
 window.addEventListener("hashchange", () => {
   if ($("viewer").open) $("viewer").close();
   closeDrawer();
-  // Route changes cross-fade with the View Transitions API where it exists; the CSS route-in is the fallback.
-  if (document.startViewTransition && !reduced() && ui.state) document.startViewTransition(() => refresh(true));
-  else refresh(true);
+  refresh(true);
 });
-
-// Magnetic navigation: a link leans up to 4px towards the pointer. Pointer devices only.
-if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
-  $("nav").addEventListener("mousemove", (e) => {
-    const a = e.target.closest("a");
-    if (!a || reduced()) return;
-    const r = a.getBoundingClientRect();
-    const k = (v) => Math.max(-4, Math.min(4, v * 8));
-    a.style.translate = `${k((e.clientX - r.left) / r.width - 0.5)}px ${k((e.clientY - r.top) / r.height - 0.5)}px`;
-  });
-  $("nav").addEventListener("mouseout", (e) => e.target.closest("a")?.style.removeProperty("translate"));
-}
 
 // ---------------------------------------------------------------------------------------------
 // Sign-in.
