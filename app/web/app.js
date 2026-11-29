@@ -1,16 +1,41 @@
 // Stasis front end. Everything shown comes from /api/t/<client>/state; all submitted content is treated as untrusted text.
-import { views } from "./views.js";
+// This module owns the render loop, the motion system (count-ups, the donut sweep, route and drawer transitions),
+// uploads, the in-page recorder and sign-in. views.js turns state into HTML.
+import { views, snapshot } from "./views.js";
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-export const LABEL = { covered: "Covered", partial: "Partial", gap: "Gap", na: "N/A", none: "" };
+export const LABEL = { covered: "Covered", partial: "Partial", gap: "Gap", na: "N/A", none: "Not assessed" };
 export const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export const ui = { state: null, openClause: null, vaultPath: null, vaultTree: null, vaultText: null, dirs: new Map(), tenant: null, editPerson: null, declining: null, viewing: null, newLogin: null };
+export const ui = {
+  state: null,
+  openClause: null,
+  vaultPath: null,
+  vaultTree: null,
+  vaultText: null,
+  dirs: new Map(),
+  tenant: null,
+  editPerson: null,
+  declining: null,
+  viewing: null,
+  newLogin: null,
+  // Motion bookkeeping
+  route: null, // route last rendered
+  mapSnap: null, // readiness numbers and clause statuses the person last saw on the map
+  checkingUntil: 0, // a re-check shows its working state at least this long
+  animUntil: 0, // polling waits until the current choreography has finished
+  seenItems: new Set(),
+  seenAudit: null,
+  badges: {},
+  filter: null, // status the readiness charts are filtered to
+  demo: null, // the demo client's people, when one-click demo sign-in is on
+};
 let lastJson = "";
 let poll;
+let pendingTimer = null;
 
-// Who is signed in. The server decides this from the session; nothing here is trusted by it.
 export const me = () => ui.state.me;
 export const actor = () => me().label;
 export const actorName = () => me().name;
@@ -40,16 +65,180 @@ let toastTimer;
 export function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
-  t.hidden = false;
+  t.classList.remove("show");
+  void t.offsetWidth;
+  t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 4000);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 4000);
 }
 
-const route = () => (location.hash.replace(/^#\/?/, "") || "map").split("/")[0];
+const ROUTES = ["map", "inbox", "decisions", "people", "vault", "agent"];
+const route = () => {
+  const r = (location.hash.replace(/^#\/?/, "") || "map").split("/")[0];
+  return ROUTES.includes(r) ? r : "map";
+};
+
+// ---------------------------------------------------------------------------------------------
+// Motion: GSAP timelines choreograph each page's entrance and the moment an assessment changes.
+// Everything moves by transform and opacity; the Sankey bands draw in by stroke offset.
+
+const G = () => window.gsap;
+function counts(root, delay = 0) {
+  for (const el of root.querySelectorAll("[data-to]")) {
+    const from = Number(el.dataset.from ?? 0);
+    const to = Number(el.dataset.to);
+    const suffix = el.dataset.suffix ?? "";
+    if (from === to || reduced() || !G()) {
+      el.textContent = `${to}${suffix}`;
+      continue;
+    }
+    const o = { v: from };
+    G().to(o, { v: to, duration: 1, delay, ease: "power3.out", onUpdate: () => (el.textContent = `${Math.round(o.v)}${suffix}`) });
+  }
+}
+function choreograph(view, r, mode) {
+  const gsap = G();
+  if (!gsap || reduced()) {
+    counts(view);
+    return 0;
+  }
+  const q = (sel) => [...view.querySelectorAll(sel)];
+  const tl = gsap.timeline({ defaults: { ease: "expo.out", duration: 0.8 } });
+  // Explicit start and end states, and inline styles cleared afterwards so CSS (hover, dimming) owns them again.
+  const enter = (targets, from, pos, extra = {}) => {
+    if (!targets.length) return;
+    const to = { opacity: 1, x: 0, y: 0, scale: 1, rotation: 0, clearProps: "opacity,transform,translate,rotate,scale", ...extra };
+    tl.fromTo(targets, { opacity: 0, ...from }, to, pos);
+  };
+  if (r === "map" && mode === "enter") {
+    enter(q(".cmd-head > *"), { y: -10 }, 0, { stagger: 0.06, duration: 0.5 });
+    enter(q(".stat"), { x: -16 }, 0.05, { stagger: 0.05, duration: 0.6 });
+    enter(q(".sb-halo, .sb-ticks"), {}, 0.15, { duration: 1.2 });
+    enter(q(".sb-g"), { scale: 0.55, rotation: -40, svgOrigin: "210 210" }, 0.15, { svgOrigin: "210 210", stagger: 0.05, duration: 0.9 });
+    enter(q(".sb-c"), { scale: 0.8, svgOrigin: "210 210" }, 0.3, { svgOrigin: "210 210", stagger: 0.022, duration: 0.7 });
+    enter(q(".sk-node"), { x: (i, el) => (el.classList.contains("item") ? -14 : 14) }, 0.35, { stagger: 0.012, duration: 0.5 });
+    const links = q(".sk-link");
+    for (const l of links) {
+      const len = l.getTotalLength();
+      l.style.strokeDasharray = `${len}`;
+      l.style.strokeDashoffset = `${len}`;
+    }
+    if (links.length) tl.to(links, { strokeDashoffset: 0, duration: 1, ease: "power2.inOut", stagger: 0.008, onComplete: () => links.forEach((l) => (l.style.strokeDasharray = l.style.strokeDashoffset = "")) }, 0.45);
+    enter(q(".left-col .alert, .left-col .people"), { x: -18 }, 0.55, { stagger: 0.08, duration: 0.6 });
+    enter(q(".mx-col"), { y: 18 }, 0.7, { stagger: 0.05, duration: 0.6 });
+    enter(q(".gauges"), { y: 12 }, 0.85, { duration: 0.6 });
+    enter(q(".tl-bar, .tl-over"), { scaleX: 0, opacity: 1, transformOrigin: "left center" }, 0.95, { scaleX: 1, stagger: 0.06, duration: 0.8 });
+    counts(view, 0.2);
+    pulseChanged(q, tl, 1.3);
+  } else if (r === "map" && mode === "update") {
+    counts(view);
+    pulseChanged(q, tl, 0.1);
+  } else if (r === "agent" && mode === "enter") {
+    enter(q(".layer"), { scale: 0.92, transformOrigin: "50% 50%" }, 0, { stagger: 0.08, duration: 0.7 });
+    enter(q(".core"), { scale: 0, transformOrigin: "50% 50%" }, 0.45, { duration: 0.7, ease: "back.out(2)" });
+    enter(q(".jt-bar"), { scaleX: 0, opacity: 1, transformOrigin: "left center" }, 0.2, { scaleX: 1, stagger: 0.04, duration: 0.6 });
+    counts(view, 0.1);
+  } else counts(view);
+  return tl.duration();
+}
+// Clauses whose status changed since the person last looked pop once, with a ring.
+function pulseChanged(q, tl, at) {
+  const arcs = q(".sb-c.changed");
+  const cells = q(".mx-cell.changed");
+  if (arcs.length) tl.fromTo(arcs, { scale: 1.14, svgOrigin: "210 210" }, { scale: 1, svgOrigin: "210 210", duration: 1.2, ease: "elastic.out(1, 0.45)", clearProps: "transform" }, at);
+  if (cells.length) tl.fromTo(cells, { scale: 1.08 }, { scale: 1, duration: 1, ease: "elastic.out(1, 0.5)", clearProps: "transform,scale" }, at);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Linked highlighting and the tooltip: hovering any clause, file or group lights up the same
+// thing in every chart and dims the rest.
+
+const tip = document.createElement("div");
+tip.className = "tip";
+tip.setAttribute("role", "tooltip");
+document.body.append(tip);
+function showTip(el, x, y) {
+  const [title, sub] = (el.dataset.tip ?? "").split("|");
+  if (!title) return hideTip();
+  tip.innerHTML = `<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}`;
+  tip.classList.add("on");
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.transform = `translate(${Math.min(x + 14, innerWidth - w - 8)}px, ${Math.max(8, y - h - 12)}px)`;
+}
+const hideTip = () => tip.classList.remove("on");
+function highlight(el) {
+  const root = $("view").querySelector(".cmd");
+  if (!root) return;
+  for (const x of root.querySelectorAll(".hl")) x.classList.remove("hl");
+  if (!el) return root.classList.remove("has-hl");
+  const { clause: c, item: it, group: g } = el.dataset;
+  const links = [...root.querySelectorAll(".sk-link")];
+  const cs = new Set(), is = new Set();
+  let ls;
+  if (g) for (const x of ui.state.clauses) if (x.group === g) cs.add(x.id);
+  if (c) cs.add(c);
+  if (it && !c) {
+    is.add(it);
+    ls = links.filter((l) => l.dataset.item === it);
+    ls.forEach((l) => cs.add(l.dataset.clause));
+  } else {
+    ls = links.filter((l) => cs.has(l.dataset.clause));
+    ls.forEach((l) => is.add(l.dataset.item));
+  }
+  for (const x of root.querySelectorAll("[data-hl]")) {
+    if (x.classList.contains("sk-link")) continue;
+    if ((x.dataset.clause && cs.has(x.dataset.clause)) || (x.dataset.item && is.has(x.dataset.item)) || (g && x.dataset.group === g)) x.classList.add("hl");
+  }
+  ls.forEach((l) => l.classList.add("hl"));
+  root.classList.add("has-hl");
+}
+let hoverEl = null;
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[data-tip], [data-hl]");
+  if (el === hoverEl) return;
+  hoverEl = el;
+  if (!el) {
+    hideTip();
+    return highlight(null);
+  }
+  if (el.dataset.tip) showTip(el, e.clientX, e.clientY);
+  else hideTip();
+  highlight(el.matches("[data-hl]") ? el : null);
+});
+document.addEventListener("mousemove", (e) => hoverEl?.dataset.tip && tip.classList.contains("on") && showTip(hoverEl, e.clientX, e.clientY));
+document.addEventListener("focusin", (e) => {
+  const el = e.target.closest?.("[data-tip]");
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  showTip(el, r.left + r.width / 2, r.top);
+  if (el.matches("[data-hl]")) highlight(el);
+});
+document.addEventListener("focusout", () => {
+  hideTip();
+  highlight(null);
+});
+window.addEventListener("scroll", () => (hideTip(), (hoverEl = null), highlight(null)), { passive: true });
+// SVG clause arcs act as buttons from the keyboard too.
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('g[role="button"][data-act]')) {
+    e.preventDefault();
+    e.target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Render loop
 
 export async function refresh(force) {
   if (!ui.tenant) return;
   try {
+    // Hold the next frame until the running choreography (or a re-check's working state) is done.
+    const wait = Math.max(ui.animUntil, ui.checkingUntil) - Date.now();
+    if (wait > 0 && !force) {
+      clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(() => refresh(), wait + 30);
+      return;
+    }
     const res = await fetch(url("/api/state"));
     if (res.status === 401 || res.status === 403) return showAuth();
     const text = await res.text();
@@ -58,8 +247,9 @@ export async function refresh(force) {
     ui.state = JSON.parse(text);
     if (route() === "vault") await loadVault();
     render();
-  } catch {
-    /* server restarting; the next poll recovers */
+  } catch (err) {
+    // A network blip while the server restarts is expected; anything else is a bug worth seeing.
+    if (!(err instanceof TypeError && /fetch|network/i.test(err.message))) console.error(err);
   }
 }
 
@@ -71,54 +261,200 @@ async function loadVault() {
   }
 }
 
+const checking = () => Date.now() < ui.checkingUntil || Boolean(ui.state?.busy.jobs.some((j) => j.type === "assess"));
+
 function render() {
   const s = ui.state;
+  const r = route();
+  const entering = r !== ui.route;
   document.title = `Stasis · ${s.tenant.name}`;
   $("top").hidden = $("view").hidden = false;
   $("auth").hidden = true;
   $("client-name").textContent = s.tenant.name;
-  $("me").textContent = `${s.me.name} · ${s.me.role}`;
+  $("me").innerHTML = `<span class="who-mark" aria-hidden="true">${esc(s.me.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span><span class="who-text"><b>${esc(s.me.name)}</b><span>${esc(s.me.role)}</span></span>`;
+  renderMode(s);
+  renderDemoSwitch(s);
+  renderNav(s, r);
+  $("busy").classList.toggle("on", s.busy.jobs.length > 0 || Date.now() < ui.checkingUntil);
 
-  const m = $("mode");
-  const a = s.agent;
-  const working = s.busy.jobs.length;
-  m.className = `mode ${a.status === "locked" || a.status === "error" ? "bad" : a.mode === "dsh" ? "ai" : "offline"}`;
-  m.textContent = a.mode === "offline" ? "Offline · keyword heuristics" : a.status === "locked" ? "Agent locked" : `${a.model} in dsh${working ? ` · ${working} job${working > 1 ? "s" : ""}` : a.busyElsewhere ? " · busy" : ""}`;
-  m.classList.toggle("pulse", working > 0);
-
-  const mine = s.requests.filter((r) => r.status === "open" && r.to === s.me.name).length;
-  const pending = s.decisions.filter((d) => d.status === "pending").length;
-  const tabs = [
-    ["map", "Readiness", ""],
-    ["inbox", "Inbox", mine],
-    ["decisions", "Decisions", pending],
-    ["people", "People", s.notes.filter((n) => n.status === "suggested").length],
-    ["vault", "Vault", ""],
-    ["agent", "Agent", a.status === "locked" ? "!" : ""],
-  ];
-  $("nav").innerHTML = tabs.map(([id, label, n]) => `<a href="#/${id}" class="${route() === id ? "on" : ""}">${label}${n ? `<b>${n}</b>` : ""}</a>`).join("");
+  // What kind of frame this is decides the motion: entering a page choreographs it, a new
+  // assessment on the map animates between old and new numbers, anything else is a quiet redraw.
+  let ctx;
+  if (r === "map") {
+    const snap = s.items.length && s.assessedAt ? snapshot(s) : null;
+    const prev = ui.mapSnap;
+    const isChecking = checking();
+    const changed = Boolean(prev && snap && s.assessedAt !== prev.assessedAt && !isChecking);
+    ctx = { mode: entering ? "enter" : changed ? "update" : null, prev, checking: isChecking };
+    if (snap && !isChecking) ui.mapSnap = snap;
+  } else ctx = { mode: entering ? "enter" : null, seenItems: ui.seenItems, seenAudit: ui.seenAudit };
 
   // Re-rendering must not eat what someone is typing.
   const val = (el) => (el.type === "checkbox" ? el.checked : el.value);
   const kept = new Map([...document.querySelectorAll("#view [data-keep], #drawer [data-keep]")].map((el) => [el.dataset.keep, val(el)]));
   const focused = document.activeElement?.dataset?.keep;
   const scroll = [...document.querySelectorAll("[data-scroll]")].map((el) => [el.dataset.scroll, el.scrollTop]);
-  $("view").innerHTML = (views[route()] ?? views.map)(s);
-  for (const el of document.querySelectorAll("#view [data-keep]")) {
+  const view = $("view");
+  view.innerHTML = views[r](s, ctx);
+  view.dataset.route = r;
+  for (const el of view.querySelectorAll("[data-keep]")) {
     if (!kept.has(el.dataset.keep)) continue;
     if (el.type === "checkbox") el.checked = kept.get(el.dataset.keep);
     else if (kept.get(el.dataset.keep)) el.value = kept.get(el.dataset.keep);
   }
   if (focused) document.querySelector(`[data-keep="${CSS.escape(focused)}"]`)?.focus();
   for (const [k, top] of scroll) document.querySelector(`[data-scroll="${CSS.escape(k)}"]`)?.scrollTo(0, top);
-  renderDrawer();
+
+  if (entering) {
+    view.classList.remove("route-in");
+    void view.offsetWidth;
+    view.classList.add("route-in");
+    window.scrollTo({ top: 0 });
+  }
+  hideTip();
+  hoverEl = null;
+  if (ctx.mode) {
+    const seconds = choreograph(view, r, ctx.mode);
+    ui.animUntil = Date.now() + Math.round(seconds * 1000) + 60;
+  }
+  for (const it of s.items) ui.seenItems.add(it.id);
+  if (r === "agent") ui.seenAudit = s.audit[0] ? `${s.audit[0].at}|${s.audit[0].detail}` : null;
+  ui.route = r;
+  renderDrawer(false);
   renderViewer();
 }
 
-function renderDrawer() {
-  const c = ui.openClause && ui.state.clauses.find((x) => x.id === ui.openClause);
-  $("drawer").hidden = $("scrim").hidden = !c;
-  if (c) $("drawer-inner").innerHTML = views.clause(c);
+// Judges switch between the demo client's people without signing out. It uses the same one-click
+// demo sign-in as the sign-in page, so it exists only where the server allows that.
+const DEMO_LABEL = (p) => (/owner/i.test(p.role) ? "Client" : /supervisor/i.test(p.role) ? "Worker" : "Team");
+function renderDemoSwitch(s) {
+  const box = $("demo-switch");
+  const demo = ui.demo;
+  const show = Boolean(demo && s.tenant.demo && demo.people.some((p) => p.id === s.me.personId));
+  box.hidden = !show;
+  if (!show) return;
+  const sel = $("demo-role");
+  const opts = demo.people.map((p) => `<option value="${esc(p.id)}" title="${esc(p.role)}">${esc(DEMO_LABEL(p))} · ${esc(p.name)}</option>`).join("");
+  if (sel.dataset.opts !== opts) {
+    sel.innerHTML = opts;
+    sel.dataset.opts = opts;
+  }
+  if (document.activeElement !== sel) sel.value = s.me.personId;
+}
+$("demo-role").addEventListener("change", async (e) => {
+  const id = e.target.value;
+  const p = ui.demo?.people.find((x) => x.id === id);
+  try {
+    await post("/api/auth/demo", { person: id });
+    // A different person sees different badges and a different inbox; replay the page's entrance for them.
+    Object.assign(ui, { route: null, badges: {}, openClause: null, editPerson: null, declining: null, newLogin: null });
+    lastJson = "";
+    await refresh(true);
+    if (p) toast(`Now viewing as ${p.name} (${p.role}).`);
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+function renderMode(s) {
+  const m = $("mode");
+  const a = s.agent;
+  const working = s.busy.jobs.length;
+  m.className = `mode ${a.status === "locked" || a.status === "error" ? "bad" : working ? "live" : ""}`;
+  m.innerHTML = `<i aria-hidden="true"></i>${a.mode === "offline" ? "Offline · heuristics" : a.status === "locked" ? "Agent locked" : esc(a.model)}${working ? ` · ${working} job${working > 1 ? "s" : ""}` : ""}`;
+}
+
+// Small line icons for the navigation. Every label is also text.
+const icon = (d) => `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICONS = {
+  map: icon('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8h-8z"/>'),
+  inbox: icon('<path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13h4l1.5 2h5L16 13h4"/>'),
+  decisions: icon('<path d="M5 12.5l4 4L19 7"/>'),
+  people: icon('<circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M17.5 14.5A5.5 5.5 0 0 1 20.5 19"/>'),
+  vault: icon('<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>'),
+  agent: icon('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>'),
+};
+const TABS = [
+  ["map", "Readiness"],
+  ["inbox", "Inbox"],
+  ["decisions", "Decisions"],
+  ["people", "People"],
+  ["vault", "Vault"],
+  ["agent", "Agent"],
+];
+// The nav is built once and updated in place, so its indicator can slide and badges can pop.
+function renderNav(s, r) {
+  const nav = $("nav");
+  if (!nav.dataset.built) {
+    nav.innerHTML = `<span class="nav-ind" aria-hidden="true"></span>${TABS.map(([id, label]) => `<a href="#/${id}" data-tab="${id}">${ICONS[id]}<span class="nav-label">${label}</span><b class="badge" hidden></b></a>`).join("")}`;
+    nav.dataset.built = "1";
+  }
+  const counts = {
+    inbox: s.requests.filter((q) => q.status === "open" && q.to === s.me.name).length,
+    decisions: s.decisions.filter((d) => d.status === "pending").length,
+    people: s.notes.filter((n) => n.status === "suggested").length,
+    agent: s.agent.status === "locked" ? "!" : 0,
+  };
+  for (const a of nav.querySelectorAll("a")) {
+    const id = a.dataset.tab;
+    const on = id === r;
+    a.classList.toggle("on", on);
+    if (on) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+    const b = a.querySelector(".badge");
+    const n = counts[id] || "";
+    b.hidden = !n;
+    b.classList.toggle("hot", id === "decisions" || id === "agent");
+    if (String(n) !== String(ui.badges[id] ?? "")) {
+      b.textContent = n;
+      if (n && ui.badges[id] !== undefined) {
+        b.classList.remove("pop");
+        void b.offsetWidth;
+        b.classList.add("pop");
+      }
+    }
+    ui.badges[id] = n;
+  }
+  placeIndicator();
+}
+function placeIndicator() {
+  const nav = $("nav");
+  const on = nav.querySelector("a.on");
+  const ind = nav.querySelector(".nav-ind");
+  if (!on || !ind) return;
+  ind.style.width = `${on.offsetWidth}px`;
+  ind.style.height = `${on.offsetHeight}px`;
+  ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+  requestAnimationFrame(() => ind.classList.add("ready"));
+}
+window.addEventListener("resize", placeIndicator);
+
+// ---------------------------------------------------------------------------------------------
+// Drawer: slides in, closes on Escape, scrim click and every route change.
+
+let drawerFor = null;
+function renderDrawer(opening) {
+  const c = ui.openClause && ui.state?.clauses.find((x) => x.id === ui.openClause);
+  const d = $("drawer");
+  const open = Boolean(c);
+  d.classList.toggle("open", open);
+  $("scrim").classList.toggle("open", open);
+  d.toggleAttribute("inert", !open);
+  if (!c) {
+    drawerFor = null;
+    return;
+  }
+  const fresh = opening || drawerFor !== c.id;
+  $("drawer-inner").innerHTML = views.clause(c, { fresh });
+  if (fresh) {
+    d.scrollTop = 0;
+    d.querySelector("[data-act=close]")?.focus({ preventScroll: true });
+  }
+  drawerFor = c.id;
+}
+function closeDrawer() {
+  ui.openClause = null;
+  renderDrawer(false);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -179,8 +515,8 @@ function recButtons(state) {
   $("rec-send").hidden = $("rec-again").hidden = state !== "done";
 }
 function recCaptions() {
-  const lines = rec.segments.map((s) => `<p><span class="id">${mmss(s.start)}</span> ${esc(s.text)}</p>`);
-  if (rec.interim) lines.push(`<p class="meta"><span class="id">${mmss(rec.interimAt ?? 0)}</span> ${esc(rec.interim)}</p>`);
+  const lines = rec.segments.map((s) => `<p><span class="mono">${mmss(s.start)}</span> ${esc(s.text)}</p>`);
+  if (rec.interim) lines.push(`<p class="muted"><span class="mono">${mmss(rec.interimAt ?? 0)}</span> ${esc(rec.interim)}</p>`);
   const box = $("rec-captions");
   box.innerHTML = lines.join("");
   box.scrollTop = box.scrollHeight;
@@ -460,9 +796,22 @@ document.addEventListener("click", async (ev) => {
   if (!t) return;
   const d = t.dataset;
   try {
-    if (d.act === "open-clause") ui.openClause = d.id;
-    else if (d.act === "close") ui.openClause = null;
-    else if (d.act === "decide") {
+    if (d.act === "open-clause") {
+      ui.openClause = d.id;
+      return renderDrawer(true);
+    } else if (d.act === "close") return closeDrawer();
+    else if (d.act === "filter") {
+      ui.filter = ui.filter === d.id ? null : d.id;
+      return render();
+    } else if (d.act === "goto-group") {
+      const el = document.getElementById(`group-${d.id}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+      el.classList.remove("flash");
+      void el.offsetWidth;
+      el.classList.add("flash");
+      return;
+    } else if (d.act === "decide") {
       await post(`/api/decisions/${d.id}`, { action: d.action });
       toast(`${d.action === "approve" ? "Approved" : "Rejected"} and recorded under ${actor()}.`);
     } else if (d.act === "undo") {
@@ -472,10 +821,19 @@ document.addEventListener("click", async (ev) => {
       await post(`/api/clauses/${d.id}/draft`);
       toast("Draft requested. It will need a sign-off before it counts.");
     } else if (d.act === "retry") await post(`/api/items/${d.id}/retry`);
-    else if (d.act === "assess" || d.act === "demo") await post(`/api/${d.act}`);
+    else if (d.act === "assess") {
+      // A re-check shows its working state for at least 1.4s, even when offline heuristics answer instantly.
+      ui.checkingUntil = Date.now() + 1400;
+      render();
+      await post("/api/assess");
+      setTimeout(() => refresh(true), 1450);
+      return;
+    } else if (d.act === "demo") await post("/api/demo");
     else if (d.act === "reset") {
       if (!confirm("Delete every submission, decision and request of this client? The roster and logins are kept.")) return;
       await post("/api/reset");
+      ui.mapSnap = null;
+      ui.seenItems.clear();
     } else if (d.act === "vault-open") {
       ui.vaultPath = d.path;
     } else if (d.act === "pick") {
@@ -529,6 +887,7 @@ document.addEventListener("click", async (ev) => {
       return showAuth();
     } else if (d.act === "demo-login") {
       await post("/api/auth/demo", { person: d.id });
+      if (location.hash && location.hash !== "#/map") history.replaceState(null, "", "#/map");
       return start();
     } else if (d.act === "auth-tab") {
       for (const b of t.parentElement.children) b.classList.toggle("on", b === t);
@@ -573,19 +932,14 @@ document.addEventListener("drop", async (e) => {
   refresh(true);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && ui.openClause && !document.querySelector("dialog[open]")) {
-    ui.openClause = null;
-    renderDrawer();
-  }
+  if (e.key === "Escape" && ui.openClause && !document.querySelector("dialog[open]")) closeDrawer();
 });
-$("scrim").addEventListener("click", () => {
-  ui.openClause = null;
-  renderDrawer();
-});
+$("scrim").addEventListener("click", closeDrawer);
 // Remember which vault folders are open, so a re-render does not collapse them.
 document.addEventListener("toggle", (e) => e.target.dataset?.dir && ui.dirs.set(e.target.dataset.dir, e.target.open), true);
 window.addEventListener("hashchange", () => {
   if ($("viewer").open) $("viewer").close();
+  closeDrawer();
   refresh(true);
 });
 
@@ -620,25 +974,43 @@ $("form-pw").addEventListener("submit", async (e) => {
   }
 });
 
+// Demo sign-in as hairline rows, grouped so a visitor finds the client and a worker at once.
+function demoLogin(demo) {
+  // The server marks who stands for each role a visitor expects to try (admin, client, worker).
+  const as = (k, re) => demo.people.filter((p) => (p.as ? p.as === k : re.test(p.role)));
+  const admin = as("admin", /consultant/i);
+  const owner = as("client", /owner/i);
+  const worker = as("worker", /supervisor/i);
+  const team = demo.people.filter((p) => !admin.includes(p) && !owner.includes(p) && !worker.includes(p));
+  const row = (p, label, what) => `<button class="demo-row" data-act="demo-login" data-id="${esc(p.id)}">
+      <span class="demo-role">${label}</span>
+      <span class="demo-who"><b>${esc(p.name)}</b><span>${esc(p.role)}${what ? ` · ${what}` : ""}</span></span>
+      <span class="demo-go" aria-hidden="true">→</span>
+    </button>`;
+  return `<div class="demo-head"><span class="label">Live demo · ${esc(demo.client)}</span><h2>Step in as someone at the shop</h2><p class="muted">One click, no password.</p></div>
+    <div class="demo-list">
+      ${admin.map((p) => row(p, "Admin", "roster, logins, agent settings")).join("")}
+      ${owner.map((p) => row(p, "Client", "readiness, sign-offs, roster")).join("")}
+      ${worker.map((p) => row(p, "Worker", "questions from the agent")).join("")}
+      ${team.map((p) => row(p, "Team", "")).join("")}
+    </div>`;
+}
+
 function showAuth(info) {
   clearInterval(poll);
-  Object.assign(ui, { tenant: null, state: null, openClause: null, viewing: null, newLogin: null });
+  Object.assign(ui, { tenant: null, state: null, openClause: null, viewing: null, newLogin: null, route: null, mapSnap: null, badges: {} });
+  ui.seenItems.clear();
   lastJson = "";
   for (const dlg of document.querySelectorAll("dialog[open]")) dlg.close();
-  $("top").hidden = $("view").hidden = $("drawer").hidden = $("scrim").hidden = true;
+  renderDrawer(false);
+  $("top").hidden = $("view").hidden = true;
+  $("busy").classList.remove("on");
   $("view").innerHTML = "";
   $("auth").hidden = false;
   document.title = "Stasis · Sign in";
   const show = (demo) => {
-    $("demo-login").hidden = !demo;
-    if (!demo) return;
-    const ROLES = [["admin", "Admin demo login", "roster, logins, agent settings"], ["client", "Client demo login", "readiness map, decisions to sign"], ["worker", "Contractor / worker demo login", "the requests addressed to them"]];
-    const btn = (p, cls, label) => `<button class="btn ${cls}" data-act="demo-login" data-id="${esc(p.id)}">${label}</button>`;
-    const main = ROLES.map(([as, title, sees]) => [demo.people.find((p) => p.as === as), title, sees]).filter(([p]) => p);
-    const rest = demo.people.filter((p) => !p.as);
-    $("demo-login").innerHTML = `<h4>Demo: step in at ${esc(demo.client)}, no password</h4>
-      <div class="demo-roles">${main.map(([p, title, sees]) => btn(p, "primary", `<b>${title}</b><span class="meta">${esc(p.name)}, ${esc(p.role)} · ${sees}</span>`)).join("")}</div>
-      ${rest.length ? `<p class="meta">Or anyone else on the roster: ${rest.map((p) => btn(p, "small", `${esc(p.name)} <span class="meta">${esc(p.role)}</span>`)).join(" ")}</p>` : ""}`;
+    $("demo-login").hidden = $("auth-or").hidden = !demo;
+    if (demo) $("demo-login").innerHTML = demoLogin(demo);
   };
   if (info) show(info.demo);
   else
@@ -652,6 +1024,7 @@ async function start() {
   const info = await (await fetch(url("/api/auth/me"))).json();
   if (!info.user) return showAuth(info);
   ui.tenant = info.user.tenant;
+  ui.demo = info.demo;
   clearInterval(poll);
   await refresh(true);
   poll = setInterval(refresh, 1500);

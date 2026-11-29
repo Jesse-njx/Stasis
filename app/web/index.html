@@ -3,59 +3,86 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
     <title>Stasis</title>
+    <link rel="stylesheet" href="vendor/fonts/fonts.css" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="top" id="top" hidden>
+    <aside class="shell-side" id="top" hidden>
       <div class="brand">
-        <span class="mark">STASIS</span>
-        <span class="tag" id="client-name">Don't organize. Just dump.</span>
+        <span class="wordmark">STASIS</span>
+        <span class="brand-tag">Don't organize. Just dump.</span>
+      </div>
+      <div class="client">
+        <span class="label">Client</span>
+        <span id="client-name" class="client-name"></span>
       </div>
       <nav id="nav" class="nav" aria-label="Sections"></nav>
-      <div class="top-right">
+      <div class="side-foot">
+        <label class="demo-switch" id="demo-switch" hidden>
+          <span class="label"><i aria-hidden="true"></i>Demo role</span>
+          <select id="demo-role" aria-label="Switch demo role"></select>
+        </label>
         <span id="mode" class="mode"></span>
-        <button class="btn ghost" data-act="account" id="me"></button>
-        <button class="btn small" data-act="sign-out">Sign out</button>
+        <button class="who" data-act="account" id="me" title="Your account"></button>
+        <button class="btn ghost sm" data-act="sign-out">Sign out</button>
       </div>
-    </header>
+    </aside>
+    <div id="busy" class="busybar" aria-hidden="true"></div>
     <main id="view" class="view" hidden></main>
 
     <main id="auth" class="auth" hidden>
-      <div class="auth-card">
-        <span class="mark">STASIS</span>
-        <p class="tag">Don't organize. Just dump.</p>
-        <div class="seg" role="tablist">
-          <button class="on" data-act="auth-tab" data-tab="in">Sign in</button>
-          <button data-act="auth-tab" data-tab="up">New client</button>
+      <section class="auth-hero">
+        <div class="auth-grid" aria-hidden="true"></div>
+        <a class="back-home" href="./">← Product overview</a>
+        <span class="label">ISO 9001 · Audit readiness for small manufacturers</span>
+        <h1 class="auth-word">STASIS</h1>
+        <p class="auth-tag">Don't organize. Just dump.</p>
+        <p class="auth-lede">Staff dump chats, photos, spreadsheets and voice notes. A boxed-in agent maps them to the clauses an auditor checks, quotes the evidence word for word, and asks the right person for what is missing. Only people sign.</p>
+        <dl class="auth-facts">
+          <div><dt>Evidence</dt><dd>Every quote verified against its source</dd></div>
+          <div><dt>Rules</dt><dd>Hard rules override the model</dd></div>
+          <div><dt>Audit</dt><dd>Every agent action logged</dd></div>
+        </dl>
+      </section>
+      <section class="auth-side">
+        <div id="demo-login" class="demo" hidden></div>
+        <div class="auth-or" id="auth-or"><span>or sign in</span></div>
+        <div class="auth-form">
+          <div class="tabs" role="tablist">
+            <button class="on" data-act="auth-tab" data-tab="in">Sign in</button>
+            <button data-act="auth-tab" data-tab="up">New client</button>
+          </div>
+          <form id="form-in" class="form">
+            <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+            <button class="btn primary block">Sign in</button>
+          </form>
+          <form id="form-up" class="form" hidden>
+            <label>Company name<input name="company" placeholder="e.g. Acme Tooling Ltd" required /></label>
+            <div class="pair">
+              <label>Your name<input name="name" autocomplete="name" required /></label>
+              <label>Your role<input name="role" placeholder="Owner" /></label>
+            </div>
+            <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+            <label>Password <span class="muted">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" minlength="10" required /></label>
+            <button class="btn primary block">Create client and sign in</button>
+            <p class="muted small">You become the administrator of a new, empty client. Nothing is shared between clients.</p>
+          </form>
+          <p id="auth-error" class="err" role="alert"></p>
         </div>
-        <form id="form-in" class="form one">
-          <label>Email<input name="email" type="email" autocomplete="username" required /></label>
-          <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
-          <button class="btn primary">Sign in</button>
-        </form>
-        <form id="form-up" class="form one" hidden>
-          <label>Company name<input name="company" placeholder="e.g. Acme Tooling Ltd" required /></label>
-          <label>Your name<input name="name" autocomplete="name" required /></label>
-          <label>Your role<input name="role" placeholder="Owner" /></label>
-          <label>Email<input name="email" type="email" autocomplete="username" required /></label>
-          <label>Password <span class="meta">at least 10 characters</span><input name="password" type="password" autocomplete="new-password" minlength="10" required /></label>
-          <button class="btn primary">Create client and sign in</button>
-          <p class="meta">You become the administrator of a new, empty client. Nothing is shared between clients.</p>
-        </form>
-        <p id="auth-error" class="err" role="alert"></p>
-        <div id="demo-login" hidden></div>
-      </div>
+      </section>
     </main>
 
-    <aside id="drawer" class="drawer" hidden><div class="drawer-inner" id="drawer-inner"></div></aside>
-    <div id="scrim" class="scrim" hidden></div>
+    <div id="scrim" class="scrim"></div>
+    <aside id="drawer" class="drawer" aria-label="Clause detail"><div class="drawer-inner" id="drawer-inner"></div></aside>
 
     <dialog id="rec" class="dialog wide">
       <h2 id="rec-title">Record a video</h2>
-      <p class="meta">Walk around and talk, as if you were on a call showing someone the shop. Hold labels, tags and paperwork steady for a second so they can be read.</p>
+      <p class="muted">Walk around and talk, as if you were on a call showing someone the shop. Hold labels, tags and paperwork steady for a second so they can be read.</p>
       <video id="rec-video" playsinline muted></video>
-      <p id="rec-status" class="meta"></p>
+      <p id="rec-status" class="muted"></p>
       <div id="rec-captions" class="captions" data-scroll="captions"></div>
       <footer>
         <button class="btn primary" data-act="rec-start" id="rec-start">Start recording</button>
@@ -70,18 +97,19 @@
 
     <dialog id="account" class="dialog">
       <h2>Your account</h2>
-      <p class="meta" id="account-who"></p>
-      <form id="form-pw" class="form one">
+      <p class="muted" id="account-who"></p>
+      <form id="form-pw" class="form">
         <label id="pw-current">Current password<input name="current" type="password" autocomplete="current-password" /></label>
-        <label>New password <span class="meta">at least 10 characters</span><input name="next" type="password" autocomplete="new-password" minlength="10" required /></label>
+        <label>New password <span class="muted">at least 10 characters</span><input name="next" type="password" autocomplete="new-password" minlength="10" required /></label>
         <footer><button class="btn primary">Change password</button><button type="button" class="btn" data-act="account-close">Close</button></footer>
       </form>
     </dialog>
 
-    <div id="toast" class="toast" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <div id="ptt" class="ptt-live" role="status" aria-live="polite" hidden></div>
     <input id="file" type="file" multiple hidden />
     <input id="camera" type="file" accept="video/*" capture="environment" hidden />
+    <script src="vendor/gsap.min.js"></script>
     <script type="module" src="app.js"></script>
   </body>
 </html>

@@ -16,7 +16,13 @@ const app = express();
 app.set("trust proxy", "loopback"); // so a TLS-terminating proxy on this machine makes the session cookie Secure
 app.use("/agent", agent.agentRouter());
 app.use(express.json({ limit: "1mb" }));
-app.use(express.static(path.join(ROOT, "web")));
+// The landing page is the front door at "/", the app lives at "/app" (its hash routes, #/map and so on,
+// work unchanged). Both pages load their assets from the same static folder by relative path.
+const WEB = path.join(ROOT, "web");
+app.get("/", (_req, res) => res.sendFile(path.join(WEB, "landing.html")));
+// "/app/" goes to "/app" so the page's relative asset paths keep resolving from the root.
+app.get("/app", (req, res) => (req.path.endsWith("/") ? res.redirect(301, "../app") : res.sendFile(path.join(WEB, "index.html"))));
+app.use(express.static(WEB, { index: false }));
 
 const fail = (res: express.Response, status: number, err: unknown) => res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
 const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -447,9 +453,10 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 const port = Number(process.env.PORT) || 4100;
-// 127.0.0.1 unless told otherwise (the container sets HOST=0.0.0.0). The agent API checks for a loopback caller either way.
-app.listen(port, process.env.HOST || "127.0.0.1", () => {
-  console.log(`Stasis running at http://localhost:${port}`);
+// 0.0.0.0 so a hosting platform (or a phone on the same network) can reach it; set HOST=127.0.0.1 to keep it local.
+const host = process.env.HOST || "0.0.0.0";
+app.listen(port, host, () => {
+  console.log(`Stasis running at http://localhost:${port} (listening on ${host})`);
   console.log(agent.aiEnabled ? `Agent: ${agent.MODEL} inside DeepSeek Harness, restricted by dsh/policy.json` : "Offline mode: no LLM_API_KEY; using keyword heuristics instead of the agent.");
   agent.init(port);
 });
