@@ -1,5 +1,7 @@
 # Stasis
 
+**Live demo:** https://csclub.uwaterloo.ca/~j49ni/stasis/ (use the Admin, Client or Contractor / worker demo login; no password).
+
 **Don't organize. Just dump.** Stasis gets a small manufacturer ready for ISO 9001 certification from the mess it
 already has (K-Dub Hacks 2026, Track 3, "Audit-Ready, Faster").
 

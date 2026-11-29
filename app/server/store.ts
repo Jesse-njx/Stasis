@@ -189,6 +189,7 @@ const empty = (tenant: TenantInfo, people: Person[] = []): Db => ({
 });
 
 const person = (n: number, name: string, role: string, does: string, knows: string[], reach: string, canSign = false): Person => ({ id: `P-${String(n).padStart(3, "0")}`, name, role, does, knows, reach, active: true, canSign });
+export const CONSULTANT_ROLE = "ISO consultant";
 // The demo client. Profiles describe the work, because a job title alone does not say who knows what.
 const riversidePeople = (): Person[] => [
   person(1, "Dave Chen", "Owner", "Runs the business. Quotes jobs, talks to customers, buys material and approves anything that costs money or changes how the shop works.", ["customer requirements and complaints", "purchase orders and quotes", "suppliers and subcontractors", "policy, scope and objectives"], "At a desk with email most of the day.", true),
@@ -488,10 +489,18 @@ function boot() {
   // The demo client gets a login per person. They can sign in with STASIS_DEMO_PASSWORD when it is set.
   const demo = tenants.get("riverside")!;
   if (demo.db.tenant.demo) {
+    // With one-click demo sign-in on, the demo client also has its outside ISO consultant on the roster: an
+    // administrator (people, logins, agent settings) who holds no shop records and has no signing rights.
+    if (process.env.STASIS_DEMO_LOGIN === "1" && !demo.db.people.some((p) => p.role === CONSULTANT_ROLE)) {
+      inTenant("riverside", () => {
+        db.people.push({ ...person(0, "Priya Shah", CONSULTANT_ROLE, "Outside ISO 9001 consultant who is getting Riverside ready for certification. Sets up the roster and logins, watches the readiness map and the agent's work. Holds no shop records.", ["ISO 9001 clauses and what an auditor asks for", "how the readiness map is graded"], "Off site; email."), id: nextId("person") });
+        save();
+      });
+    }
     for (const p of demo.db.people) {
       const email = `${p.name.split(" ")[0].toLowerCase()}@riverside.demo`;
       const have = users.forPerson("riverside", p.id);
-      if (!have && !users.emailTaken(email)) users.set("riverside", p.id, email, process.env.STASIS_DEMO_PASSWORD || null, p.role === "Owner");
+      if (!have && !users.emailTaken(email)) users.set("riverside", p.id, email, process.env.STASIS_DEMO_PASSWORD || null, p.role === "Owner" || p.role === CONSULTANT_ROLE);
       else if (have && process.env.STASIS_DEMO_PASSWORD && !have.hasPassword) users.set("riverside", p.id, have.email, process.env.STASIS_DEMO_PASSWORD, have.isAdmin);
     }
   }

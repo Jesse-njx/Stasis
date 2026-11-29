@@ -10,7 +10,7 @@ cp .env.example .env   # add LLM_API_KEY, or leave it empty for offline mode
 npm start              # http://localhost:4100
 ```
 
-Requires Node 23.6+ (it runs the TypeScript sources directly and uses the built-in SQLite) and, for recordings, `ffmpeg` on the path. Set `STASIS_DEMO_LOGIN=1` to get one-click sign-in for the people of the demo client. "Load the Riverside demo dump" in the inbox loads 14 messy files from a fictional machine shop.
+Requires Node 23.6+ (it runs the TypeScript sources directly and uses the built-in SQLite) and, for recordings, `ffmpeg` on the path. Set `STASIS_DEMO_LOGIN=1` to get one-click sign-in for the people of the demo client: three labelled buttons (Admin: the outside ISO consultant, who is added to the demo roster as an administrator without signing rights; Client: the owner; Contractor / worker: the shop supervisor) and one per remaining person. The front end also works under a path prefix behind a reverse proxy. "Load the Riverside demo dump" in the inbox loads 14 messy files from a fictional machine shop.
 
 Without `LLM_API_KEY` (or with `STASIS_AI=0`) Stasis runs offline on keyword heuristics, so the whole flow can be shown with no model.
 

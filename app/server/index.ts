@@ -8,7 +8,7 @@ import * as agent from "./agent.ts";
 import { CLAUSES, GROUPS, clauseById } from "./clauses.ts";
 import * as domain from "./domain.ts";
 import * as media from "./media.ts";
-import { audit, createTenant, db, flushAll, hasTenant, inTenant, nextId, reset, ROOT, save, sessions, tenantId, tenantIds, tenantUploadDir, uploadDir, users } from "./store.ts";
+import { audit, CONSULTANT_ROLE, createTenant, db, flushAll, hasTenant, inTenant, nextId, reset, ROOT, save, sessions, tenantId, tenantIds, tenantUploadDir, uploadDir, users } from "./store.ts";
 import type { Item, Person, Segment, User } from "./store.ts";
 import * as vault from "./vault.ts";
 
@@ -43,12 +43,14 @@ function failed(key: string) {
   failures.set(key, f);
 }
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Which demo person stands for each role a visitor expects to try: the administrator, the client, a worker.
+const demoAs = (p: Person) => (p.role === CONSULTANT_ROLE ? "admin" : p.role === "Owner" ? "client" : p.role === "Supervisor" ? "worker" : null);
 
 app.get("/api/auth/me", (req, res) => {
   const u = currentUser(req);
   res.json({
     user: u ? { tenant: u.tenantId, email: u.email } : null,
-    demo: DEMO_LOGIN && hasTenant("riverside") ? inTenant("riverside", () => (db.tenant.demo ? { client: db.tenant.name, people: db.people.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name, role: p.role })) } : null)) : null,
+    demo: DEMO_LOGIN && hasTenant("riverside") ? inTenant("riverside", () => (db.tenant.demo ? { client: db.tenant.name, people: db.people.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name, role: p.role, as: demoAs(p) })) } : null)) : null,
   });
 });
 app.post("/api/auth/login", (req, res) => {

@@ -15,7 +15,10 @@ export const me = () => ui.state.me;
 export const actor = () => me().label;
 export const actorName = () => me().name;
 // Every data URL is scoped to the signed-in client.
-export const url = (path) => path.replace(/^\/api(?!\/auth)/, `/api/t/${encodeURIComponent(ui.tenant)}`);
+// The app may be served under a path prefix behind a reverse proxy (https://host/some/prefix/). Routes live in the
+// hash, so the page's own directory is that prefix.
+const BASE = new URL(".", location.href).pathname.replace(/\/$/, "");
+export const url = (path) => BASE + path.replace(/^\/api(?!\/auth)/, `/api/t/${encodeURIComponent(ui.tenant)}`);
 const MEDIA = ["video", "audio", "image"];
 export const src = (id, at) => {
   const it = ui.state.items.find((i) => i.id === id);
@@ -628,18 +631,25 @@ function showAuth(info) {
   document.title = "Stasis · Sign in";
   const show = (demo) => {
     $("demo-login").hidden = !demo;
-    if (demo) $("demo-login").innerHTML = `<h4>Demo: step in as someone at ${esc(demo.client)}</h4><p>${demo.people.map((p) => `<button class="btn small" data-act="demo-login" data-id="${esc(p.id)}">${esc(p.name)} <span class="meta">${esc(p.role)}</span></button>`).join(" ")}</p>`;
+    if (!demo) return;
+    const ROLES = [["admin", "Admin demo login", "roster, logins, agent settings"], ["client", "Client demo login", "readiness map, decisions to sign"], ["worker", "Contractor / worker demo login", "the requests addressed to them"]];
+    const btn = (p, cls, label) => `<button class="btn ${cls}" data-act="demo-login" data-id="${esc(p.id)}">${label}</button>`;
+    const main = ROLES.map(([as, title, sees]) => [demo.people.find((p) => p.as === as), title, sees]).filter(([p]) => p);
+    const rest = demo.people.filter((p) => !p.as);
+    $("demo-login").innerHTML = `<h4>Demo: step in at ${esc(demo.client)}, no password</h4>
+      <div class="demo-roles">${main.map(([p, title, sees]) => btn(p, "primary", `<b>${title}</b><span class="meta">${esc(p.name)}, ${esc(p.role)} · ${sees}</span>`)).join("")}</div>
+      ${rest.length ? `<p class="meta">Or anyone else on the roster: ${rest.map((p) => btn(p, "small", `${esc(p.name)} <span class="meta">${esc(p.role)}</span>`)).join(" ")}</p>` : ""}`;
   };
   if (info) show(info.demo);
   else
-    fetch("/api/auth/me")
+    fetch(url("/api/auth/me"))
       .then((r) => r.json())
       .then((i) => show(i.demo))
       .catch(() => {});
 }
 
 async function start() {
-  const info = await (await fetch("/api/auth/me")).json();
+  const info = await (await fetch(url("/api/auth/me"))).json();
   if (!info.user) return showAuth(info);
   ui.tenant = info.user.tenant;
   clearInterval(poll);
