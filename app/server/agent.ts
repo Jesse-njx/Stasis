@@ -16,7 +16,7 @@ import { DeepSeekHarness } from "@deepseek-ai/dsh-sdk-client";
 import { z } from "zod";
 import { CLAUSES, CLAUSE_IDS, clauseById } from "./clauses.ts";
 import * as domain from "./domain.ts";
-import { assessOffline, draftOffline, ingestOffline } from "./offline.ts";
+import { askOffline, assessOffline, draftOffline, ingestOffline } from "./offline.ts";
 import { audit, DATA_DIR, db, inTenant, nextId, ROOT, save, tenantId, tenantIds } from "./store.ts";
 import type { Artifact, Assessment, Item, Job } from "./store.ts";
 import * as media from "./media.ts";
@@ -476,6 +476,10 @@ async function runOffline(job: Job) {
         effect: d.proposes_not_applicable ? { type: "na" as const, clause: d.clause } : { type: "none" as const },
       })),
     );
+    // Gaps go to whoever the profiles say would know, so the worker-facing inbox works without a model too.
+    const gaps = db.assessments.filter((a) => a.status === "gap").map((a) => a.clause);
+    const asks = askOffline({ gaps, people: db.people, requests: db.requests, maxRequests: 4, perPerson: policy.limits.openRequestsPerPerson });
+    for (const q of asks) db.requests.push({ id: nextId("request"), ...q, status: "open", createdAt: new Date().toISOString(), answerItems: [] });
   } else {
     const ev = (domain.evidenceByClause()[job.clause!] ?? []).map((x) => ({ id: x.item, quote: x.e.quote, why: x.e.why }));
     const out = draftOffline({ clause: job.clause!, evidence: ev, missing: db.assessments.find((a) => a.clause === job.clause)?.missing ?? [] });

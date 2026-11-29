@@ -65,3 +65,33 @@ describe("assessOffline and draftOffline", () => {
     assert.match(d.body, /NEEDS INPUT: An internal audit plan/);
   });
 });
+
+describe("askOffline (staff requests without a model)", () => {
+  const people = [
+    { name: "Dave Chen", role: "Owner", does: "Runs the business.", knows: ["policy, scope and objectives"], active: true },
+    { name: "Maria Lopez", role: "Supervisor", does: "Runs the floor.", knows: ["gauges and calibration"], active: true },
+    { name: "Gone Person", role: "Supervisor", does: "", knows: [], active: false },
+  ];
+  test("a gap goes to the person its task names, with the reason recorded", () => {
+    const out = offline.askOffline({ gaps: ["6.1"], people, requests: [], maxRequests: 4, perPerson: 3 });
+    assert.equal(out.length, 1);
+    assert.equal(out[0].to, "Maria Lopez");
+    assert.match(out[0].whyThem, /names the supervisor/);
+  });
+  test("never someone who declined that clause, never off the active roster, never a duplicate", () => {
+    const declined = [{ to: "Maria Lopez", clause: "6.1", status: "dismissed" }];
+    assert.ok(!offline.askOffline({ gaps: ["6.1"], people, requests: declined, maxRequests: 4, perPerson: 3 }).some((o) => o.to === "Maria Lopez" || o.to === "Gone Person"));
+    const open = [{ to: "Dave Chen", clause: "6.1", status: "open" }];
+    assert.equal(offline.askOffline({ gaps: ["6.1"], people, requests: open, maxRequests: 4, perPerson: 3 }).length, 0);
+  });
+  test("respects the per-person and per-check limits", () => {
+    const gaps = clauses.CLAUSES.map((c) => c.id);
+    const out = offline.askOffline({ gaps, people, requests: [], maxRequests: 4, perPerson: 1 });
+    assert.ok(out.length <= 2);
+    assert.equal(new Set(out.map((o) => o.to)).size, out.length);
+    assert.ok(offline.askOffline({ gaps, people, requests: [], maxRequests: 2, perPerson: 3 }).length <= 2);
+  });
+  test("a role with regex characters cannot break matching", () => {
+    assert.doesNotThrow(() => offline.askOffline({ gaps: ["6.1"], people: [{ name: "X", role: "R&D (lead) [*]", does: "", knows: [], active: true }], requests: [], maxRequests: 4, perPerson: 3 }));
+  });
+});
