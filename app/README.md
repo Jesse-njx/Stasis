@@ -12,6 +12,8 @@ npm start              # http://localhost:4100
 
 Requires Node 23.6+ (it runs the TypeScript sources directly and uses the built-in SQLite) and, for recordings, `ffmpeg` on the path. Set `STASIS_DEMO_LOGIN=1` to get one-click sign-in for the people of the demo client: three labelled buttons (Admin: the outside ISO consultant, who is added to the demo roster as an administrator without signing rights; Client: the owner; Contractor / worker: the shop supervisor) and one per remaining person. The front end also works under a path prefix behind a reverse proxy. "Load the Riverside demo dump" in the inbox loads 14 messy files from a fictional machine shop.
 
+The Readiness page's centrepiece is a 3D clause map (`web/ring3d.js`, three.js): 22 clause segments on a machined dial, coloured by assessed status, their height the number of sources filed; drag to rotate, hover to lift, click to open the clause. Without WebGL (or with `?webgl=0`) the 2D map is used instead. "Gesture" beside Re-check switches on webcam hand tracking (`web/gesture.js`, MediaPipe HandLandmarker): an open palm spins the dial, a pinch opens the clause pointed at, two hands zoom; Esc switches it off. The camera is processed in the browser and nothing is uploaded. three.js, GSAP, the MediaPipe runtime and its model are all served from `web/vendor/`, so none of this needs the internet.
+
 Without `LLM_API_KEY` (or with `STASIS_AI=0`) Stasis runs offline on keyword heuristics, so the whole flow can be shown with no model.
 
 ### With Docker

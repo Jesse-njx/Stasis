@@ -326,7 +326,7 @@ function map(s, ctx) {
   return `<div class="cmd ${ctx.checking ? "is-checking" : ""} ${filter ? `f-${filter}` : ""} ${glow}" data-mode="${ctx.mode ?? ""}">
     <header class="cmd-head">
       <div class="cmd-title">${label("ISO 9001:2015 · Audit readiness")}<h1>${esc(s.tenant.name)}</h1></div>
-      <div class="cmd-actions"><span class="muted small mono">${ctx.checking ? `<span class="pulse">checking 22 clauses…</span>` : `checked ${esc(when(s.assessedAt)) || "never"}`}</span><button class="btn" data-act="assess" ${ctx.checking ? "disabled" : ""}>${ctx.checking ? "Checking…" : "Re-check"}</button><a class="btn primary" href="${esc(url("/api/audit-pack.md"))}">Readiness pack ↓</a></div>
+      <div class="cmd-actions"><span class="muted small mono">${ctx.checking ? `<span class="pulse">checking 22 clauses…</span>` : `checked ${esc(when(s.assessedAt)) || "never"}`}</span>${ctx.gestureOk ? `<button class="btn icon ${ctx.gesture ? "on" : ""}" data-act="gesture" aria-pressed="${Boolean(ctx.gesture)}" data-tip="${esc("Gesture mode|Spin the clause map with your hand. The camera is processed locally; nothing is uploaded. Esc turns it off.")}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V12m0-3a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L4.2 15a1.6 1.6 0 0 1 2.6-1.8L8 14.5"/></svg>${ctx.gesture ? "Gesture on" : "Gesture"}</button>` : ""}<button class="btn" data-act="assess" ${ctx.checking ? "disabled" : ""}>${ctx.checking ? "Checking…" : "Re-check"}</button><a class="btn primary" href="${esc(url("/api/audit-pack.md"))}">Readiness pack ↓</a></div>
     </header>
     <div class="stage">
       <aside class="left-col">
@@ -346,8 +346,13 @@ function map(s, ctx) {
         </section>
       </aside>
       <section class="panel hero-viz">
-        <header class="panel-head">${label("Clause map · ISO 9001 clauses 4–10")}<span class="muted small">hover · click a clause</span></header>
-        ${sunburst(s, ctx)}
+        <header class="panel-head">${label("Clause map · ISO 9001 clauses 4–10")}<span class="muted small ring-hint">drag to rotate · hover · click a clause</span></header>
+        <div class="ring-host" data-ring>
+          ${sunburst(s, ctx)}
+          <div class="ring-center" aria-hidden="true"><span class="ring-pct" data-from="${ctx.mode === "enter" ? 0 : ctx.mode === "update" ? ctx.prev.readiness.percent : r.percent}" data-to="${r.percent}" data-suffix="%">${r.percent}%</span><span class="ring-sub">AUDIT READY</span></div>
+          <span class="fig tl">FIG. 01 — CLAUSE MAP · SCALE 1:1</span><span class="fig tr">ISO 9001:2015 · CL. 4–10</span>
+          <span class="fig bl">${r.covered} COVERED · ${r.partial} PARTIAL · ${r.gap} GAP</span><span class="fig br">HEIGHT = SOURCES FILED</span>
+        </div>
       </section>
       <section class="panel flow-viz">
         <header class="panel-head">${label("Evidence flow")}<span class="muted small">${s.items.length} files → ${s.clauses.filter((c) => c.evidence.length).length}/${s.clauses.length} clauses</span></header>
@@ -365,7 +370,14 @@ function map(s, ctx) {
 // ---------------------------------------------------------------------------------------------
 // Clause drawer
 
+// A quote as one span per word, so the evidence scan can light it up word by word when the drawer opens.
+const words = (text, start) =>
+  String(text)
+    .split(/(\s+)/)
+    .map((w, i) => (i % 2 ? w : `<span class="w" style="--w:${start + i / 2}">${esc(w)}</span>`))
+    .join("");
 function clause(c, opts = {}) {
+  let wi = 0;
   const a = c.assessment;
   const st = statusOf(c);
   const drafting = ui.state.jobs.some((j) => j.type === "draft" && j.clause === c.id && (j.status === "queued" || j.status === "running"));
@@ -375,7 +387,8 @@ function clause(c, opts = {}) {
   const strength = c.evidence.length
     ? `<div class="strength" title="${strong} strong, ${weak} weak">${c.evidence.map((e) => `<span class="${e.strength === "strong" ? "covered" : "partial"}"></span>`).join("")}</div><p class="muted small">${strong} strong · ${weak} weak</p>`
     : "";
-  return `<div class="${opts.fresh ? "fresh" : ""}">
+  return `<div class="${opts.fresh ? "fresh" : ""}" style="--wn:${Math.max(1, c.evidence.reduce((n, e) => n + e.quote.split(/\s+/).length, 0))}">
+    ${opts.fresh && c.evidence.length ? `<div class="scanband" aria-hidden="true"></div>` : ""}
     <header class="drawer-head"><div class="drawer-id"><span class="mono strong">${esc(c.id)}</span> ${st === "none" ? "" : pill(st)}</div><button class="btn ghost sm" data-act="close" aria-label="Close">Close <kbd>Esc</kbd></button></header>
     <h2 class="drawer-title">${esc(c.title)}</h2>
     <p class="drawer-plain">${esc(c.plain)}</p>
@@ -385,7 +398,7 @@ function clause(c, opts = {}) {
       `Evidence · ${c.evidence.length}`,
       strength +
         c.evidence
-          .map((e, i) => `<article class="ev" style="--i:${i}"><p class="ev-meta"><span class="idchip">${src(e.item, e.at)}</span><span class="ev-file">${esc(e.filename)}</span><span class="muted small">${esc(e.type)} · ${esc(e.strength)} · ${esc(e.by)}</span></p><blockquote>${esc(e.quote)}</blockquote><p class="muted small">${esc(e.why)}</p></article>`)
+          .map((e, i) => `<article class="ev" style="--i:${i}"><p class="ev-meta"><span class="idchip">${src(e.item, e.at)}</span><span class="ev-file">${esc(e.filename)}</span><span class="muted small">${esc(e.type)} · ${esc(e.strength)} · ${esc(e.by)}</span></p><blockquote class="scanq">${words(e.quote, wi)}</blockquote><p class="verified mono" style="--w:${(wi += e.quote.split(/\s+/).length)}">✓ quote verified word for word against ${esc(e.item)}</p><p class="muted small">${esc(e.why)}</p></article>`)
           .join(""),
     )}
     ${sec("Missing", a?.missing.length ? `<ul class="plain">${a.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : "")}
@@ -697,7 +710,7 @@ function viewer(it) {
             ? m.looks.map((l) => `<div class="look">${it.kind === "video" ? `<img loading="lazy" src="${esc(url(`/api/items/${it.id}/frame?at=${l.at}`))}" alt="">` : ""}<div><p class="muted small">${at(l.at)}asked: ${esc(l.question)}</p><p>${esc(l.text)}</p></div></div>`).join("")
             : `<p class="muted small">${ui.state.routes.vision ? "Nothing yet. The agent asks about specific moments while it files the recording." : "No vision model is configured, so the agent works from the transcript only."}</p>`,
         )}
-        ${it.artifact?.evidence.length ? sec(`Filed as evidence · ${it.artifact.evidence.length}`, it.artifact.evidence.map((e) => `<div class="ev"><p class="ev-meta">${e.at != null ? at(e.at) : ""}<span class="tag">${esc(e.clause)}</span><span class="muted small">${esc(e.type)} · ${esc(e.strength)}</span></p><blockquote>${esc(e.quote)}</blockquote><p class="muted small">${esc(e.why)}</p></div>`).join("")) : ""}
+        ${it.artifact?.evidence.length ? sec(`Filed as evidence · ${it.artifact.evidence.length}`, it.artifact.evidence.map((e) => `<div class="ev"><p class="ev-meta">${e.at != null ? at(e.at) : ""}<span class="tag">${esc(e.clause)}</span><span class="muted small">${esc(e.type)} · ${esc(e.strength)}</span></p><blockquote class="scanq">${words(e.quote, wi)}</blockquote><p class="verified mono" style="--w:${(wi += e.quote.split(/\s+/).length)}">✓ quote verified word for word against ${esc(e.item)}</p><p class="muted small">${esc(e.why)}</p></div>`).join("")) : ""}
       </div>
     </div>`;
 }
